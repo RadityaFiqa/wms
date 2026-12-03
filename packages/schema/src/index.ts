@@ -6,6 +6,7 @@ export * from "./quantity-expression";
 export * from "./analytics";
 export * from "./inventory";
 export * from "./spk-perawatan";
+export * from "./internal-transfer";
 
 // Authentication Schemas
 export const LoginSchema = z.object({
@@ -502,6 +503,19 @@ export const GenerateDocumentSchema = z.object({
     .default([]),
 });
 export type GenerateDocumentInput = z.infer<typeof GenerateDocumentSchema>;
+
+/** Live preview while filling the form: rendered on the fly, never stored */
+export const PreviewDocumentSchema = GenerateDocumentSchema.pick({
+  templateId: true,
+  placeholder: true,
+});
+export type PreviewDocumentInput = z.infer<typeof PreviewDocumentSchema>;
+
+/** Saved on generic generations so a document can be duplicated later */
+export interface GenerateDocumentSnapshot {
+  placeholder: Record<string, any>;
+  attachments: Array<{ type: "PDF"; objectKey: string }>;
+}
 
 // Bulk Gate Verification Schemas
 export const BulkApproveSchema = z.object({

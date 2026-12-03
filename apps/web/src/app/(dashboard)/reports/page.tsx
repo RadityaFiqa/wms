@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { useReports } from "@/hooks/useReports";
+import { useInternalTransfers, useReports } from "@/hooks/useReports";
+import InternalTransferTable, { type InternalKindFilter } from "@/components/reports/InternalTransferTable";
 import { useAuthStore } from "@/store/auth";
 import { ProductSearchSelect } from "@/components/ProductSearchSelect";
 import { formatSecondaryQty } from "@/lib/quantity";
@@ -17,6 +18,7 @@ import {
   MapPin,
   ExternalLink,
   AlertTriangle,
+  Layers,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -59,6 +61,15 @@ export default function ReportsPage() {
     category,
   });
 
+  // Tab Internal: stock moved inside the warehouse (Odoo internal transfers)
+  const [tab, setTab] = useState<"mutasi" | "internal">("mutasi");
+  const [internalKind, setInternalKind] = useState<InternalKindFilter>("ALL");
+  const internal = useInternalTransfers({ startDate, endDate, productId }, tab === "internal");
+  const isInternalTab = tab === "internal";
+  const exportDisabled = isInternalTab
+    ? internal.isLoading || internal.transfers.length === 0
+    : isLoading || reportData.length === 0;
+
   const handleExportPdf = async () => {
     const toastId = toast.loading("Membuat laporan PDF...");
     try {
@@ -72,7 +83,7 @@ export default function ReportsPage() {
   const handleExportCsv = async () => {
     const toastId = toast.loading("Mengekspor berkas Excel...");
     try {
-      await exportCsv();
+      await (isInternalTab ? internal.exportCsv() : exportCsv());
       toast.success("Berkas Excel (.csv) berhasil diunduh.", { id: toastId });
     } catch (e) {
       toast.error("Gagal mengekspor berkas Excel.", { id: toastId });
@@ -101,21 +112,23 @@ export default function ReportsPage() {
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             onClick={handleExportCsv}
-            disabled={isLoading || reportData.length === 0}
+            disabled={exportDisabled}
             className="flex items-center justify-center bg-white border border-slate-200 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer text-sm disabled:opacity-50"
           >
             <Download className="h-4.5 w-4.5 mr-2 text-slate-500" />
             Ekspor Excel
           </button>
 
-          <button
-            onClick={handleExportPdf}
-            disabled={isLoading || reportData.length === 0}
-            className="flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-xl shadow-lg hover:shadow-blue-500/10 transition cursor-pointer text-sm disabled:opacity-50"
-          >
-            <FileText className="h-4.5 w-4.5 mr-2" />
-            Unduh PDF
-          </button>
+          {!isInternalTab && (
+            <button
+              onClick={handleExportPdf}
+              disabled={exportDisabled}
+              className="flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-xl shadow-lg hover:shadow-blue-500/10 transition cursor-pointer text-sm disabled:opacity-50"
+            >
+              <FileText className="h-4.5 w-4.5 mr-2" />
+              Unduh PDF
+            </button>
+          )}
         </div>
       </div>
 
@@ -181,7 +194,40 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {/* Report Table */}
+      {/* Tabs: daily stock movement / internal transfers */}
+      <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800/60 rounded-xl w-fit" role="tablist">
+        {([
+          { key: "mutasi", label: "Mutasi Persediaan", icon: BarChart3 },
+          { key: "internal", label: "Internal (Antar Tumpukan)", icon: Layers },
+        ] as const).map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold transition cursor-pointer ${
+              tab === key
+                ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm"
+                : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {isInternalTab ? (
+        <InternalTransferTable
+          rows={internal.transfers}
+          isLoading={internal.isLoading}
+          error={internal.error}
+          kindFilter={internalKind}
+          onKindFilterChange={setInternalKind}
+        />
+      ) : (
+      /* Report Table */
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse table-layout-fixed">
@@ -556,6 +602,7 @@ export default function ReportsPage() {
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }

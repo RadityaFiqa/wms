@@ -5,6 +5,9 @@ import {
   formatTanggalId,
   formatPeriodeId,
   suggestNextNomorSurat,
+  nextSdiNomorSurat,
+  parseSdiNomorSurat,
+  suggestSdiNomorSurat,
   allocateWorkerPayments,
   allocationDifference,
   checkTagihanTemplateTags,
@@ -88,6 +91,27 @@ describe('suggestNextNomorSurat', () => {
   it('returns empty when there is nothing to increment', () => {
     expect(suggestNextNomorSurat(null)).toBe('');
     expect(suggestNextNomorSurat('TANPA-NOMOR')).toBe('');
+  });
+});
+
+describe('nextSdiNomorSurat', () => {
+  it('increments the sequence and moves the trailing month/year', () => {
+    expect(nextSdiNomorSurat('SDI-28/16200/11/2026', 12, 2026)).toBe('SDI-29/16200/12/2026');
+    expect(nextSdiNomorSurat('SDI- 05/16200/12/2026', 1, 2027)).toBe('SDI- 06/16200/01/2027');
+    expect(nextSdiNomorSurat('SDI-099/16200/9/2026', 10, 2026)).toBe('SDI-100/16200/10/2026');
+  });
+
+  it('keeps numbers without a month/year suffix and handles empty input', () => {
+    expect(nextSdiNomorSurat('SDI-7', 12, 2026)).toBe('SDI-8');
+    expect(nextSdiNomorSurat(null, 12, 2026)).toBe('');
+  });
+});
+
+describe('parseSdiNomorSurat', () => {
+  it('reads sequence and year of SDI numbers only', () => {
+    expect(parseSdiNomorSurat('SDI- 28 /16200/11/2026')).toEqual({ seq: 28, month: 11, year: 2026 });
+    expect(parseSdiNomorSurat('SDI-7')).toEqual({ seq: 7, month: null, year: null });
+    expect(parseSdiNomorSurat('045/BLG/KC.BJM/X/2026')).toBeNull();
   });
 });
 
@@ -299,5 +323,27 @@ describe('request schemas', () => {
     });
     expect(TagihanTemplateUsageSchema.safeParse({ tagihanType: 'LOADING' }).success).toBe(true);
     expect(TagihanTemplateUsageSchema.safeParse({ tagihanType: 'X' }).success).toBe(false);
+  });
+});
+
+describe('suggestSdiNomorSurat', () => {
+  const recent = [
+    'SDI-2/16200/12/2026',
+    'SDI-1/16200/12/2026',
+    'SDI-28/16200/11/2026',
+    'Surat tanpa SDI',
+  ];
+
+  it('continues the highest sequence of the same month', () => {
+    expect(suggestSdiNomorSurat(recent, 12, 2026)).toBe('SDI-3/16200/12/2026');
+  });
+
+  it('restarts at 1 in a new month, keeping the latest format', () => {
+    expect(suggestSdiNomorSurat(recent, 1, 2027)).toBe('SDI-1/16200/01/2027');
+    expect(suggestSdiNomorSurat(['SDI- 005/16200/11/2026'], 12, 2026)).toBe('SDI- 001/16200/12/2026');
+  });
+
+  it('returns empty when there is no SDI number yet', () => {
+    expect(suggestSdiNomorSurat(['ABC-1/2026'], 12, 2026)).toBe('');
   });
 });

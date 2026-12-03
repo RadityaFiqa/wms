@@ -15,18 +15,36 @@ import {
   RefreshCw,
   FolderOpen,
   Upload,
+  Copy,
 } from "lucide-react";
 import PdfViewer from "@/components/PdfViewer";
 import PlaceholderFieldsForm, { initialPlaceholderValues } from "@/components/PlaceholderFieldsForm";
 import Link from "next/link";
 import { api } from "@/lib/axios";
 import { API_ROUTES } from "@/lib/api-routes";
+import type { GenerateDocumentSnapshot } from "@bulog-wms/schema";
+import DocumentLivePreview from "@/components/DocumentLivePreview";
+import { useDocumentLivePreview } from "@/hooks/useDocumentLivePreview";
+
+const LIVE_PREVIEW_STORAGE_KEY = "document-generator-live-preview";
+
+/** Values to restore once the duplicated document's template form is built */
+interface PendingDuplicate {
+  templateUuid: string;
+  title: string;
+  snapshot: GenerateDocumentSnapshot | null;
+}
+
+/** Placeholder that carries the letter number inside the document */
+const NOMOR_SURAT_KEY = "nomor_surat";
 
 export default function DocumentGeneratorPage() {
   const {
     getTemplates,
     getTemplateDetail,
     getPlaceholders,
+    getGeneratedDetail,
+    getNextDocumentNumber,
     generateDocument,
     getGeneratedHistory,
     getPreviewUrl,
@@ -56,6 +74,32 @@ export default function DocumentGeneratorPage() {
   const [previewTitle, setPreviewTitle] = useState("");
 
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingDuplicateRef = useRef<PendingDuplicate | null>(null);
+  // Bumped to rebuild the form for the same template (duplicating into it)
+  const [formReloadKey, setFormReloadKey] = useState(0);
+
+  // Live preview of the form, remembered per browser
+  const [livePreviewEnabled, setLivePreviewEnabled] = useState(true);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(LIVE_PREVIEW_STORAGE_KEY) === "off") setLivePreviewEnabled(false);
+    } catch {
+      // storage unavailable
+    }
+  }, []);
+  const toggleLivePreview = (enabled: boolean) => {
+    setLivePreviewEnabled(enabled);
+    try {
+      localStorage.setItem(LIVE_PREVIEW_STORAGE_KEY, enabled ? "on" : "off");
+    } catch {
+      // storage unavailable
+    }
+  };
+  const livePreview = useDocumentLivePreview({
+    templateUuid: loadingPlaceholders ? "" : selectedTemplateUuid,
+    values,
+    enabled: livePreviewEnabled,
+  });
 
   // Load templates on mount
   useEffect(() => {
@@ -121,15 +165,25 @@ export default function DocumentGeneratorPage() {
 
     const tpl = templates.find((t) => t.uuid === selectedTemplateUuid);
     setSelectedTemplate(tpl);
-    setTitle(tpl ? `Dokumen ${tpl.name}` : "");
+    // A pending duplicate brings its own title
+    if (pendingDuplicateRef.current?.templateUuid !== selectedTemplateUuid) {
+      setTitle(tpl ? `Dokumen ${tpl.name}` : "");
+    }
+
+    // Only the latest load may fill the form (effects can re-run before an
+    // earlier load resolves, e.g. in StrictMode or when re-selecting quickly)
+    let cancelled = false;
 
     const loadPlaceholders = async () => {
       setLoadingPlaceholders(true);
       try {
-        const [schema, tplDetail] = await Promise.all([
+        const [schema, tplDetail, numbering] = await Promise.all([
           getPlaceholders(selectedTemplateUuid),
           getTemplateDetail(selectedTemplateUuid),
+          // Optional: the form still works without a suggestion
+          getNextDocumentNumber().catch(() => null),
         ]);
+        if (cancelled) return;
         setPlaceholders(schema);
 
         // Parse assembly schema for user uploaded PDFs
@@ -154,16 +208,85 @@ export default function DocumentGeneratorPage() {
           setUserUploadAttachments([]);
         }
         
-        // Initialize values object
-        setValues(initialPlaceholderValues(schema));
+        // Initialize values object, or restore them when duplicating
+        const initial = initialPlaceholderValues(schema);
+        const pending = pendingDuplicateRef.current;
+        if (pending && pending.templateUuid === selectedTemplateUuid) {
+          pendingDuplicateRef.current = null;
+          const saved = pending.snapshot?.placeholder ?? {};
+          // Only keys the current template version still has
+          for (const p of schema as any[]) {
+            if (saved[p.key] !== undefined) initial[p.key] = saved[p.key];
+          }
+          setTitle(pending.title);
+          const savedAtts = pending.snapshot?.attachments ?? [];
+          setUserUploadAttachments((atts) =>
+            atts.map((att, i) => ({ ...att, objectKey: savedAtts[i]?.objectKey ?? "" })),
+          );
+          if (!pending.snapshot) {
+            toast.info("Dokumen ini dibuat sebelum isian disimpan; hanya template & judul yang disalin.");
+          } else {
+            toast.success("Isian disalin dari dokumen sebelumnya. Ubah bagian yang berbeda saja.");
+          }
+        }
+        // Next SDI number (last generated + 1), for new and duplicated documents alike
+        const nextNumber = numbering?.nextNumber || "";
+        setDocumentNumber(nextNumber);
+        if (nextNumber && (schema as any[]).some((p) => p.key === NOMOR_SURAT_KEY)) {
+          initial[NOMOR_SURAT_KEY] = nextNumber;
+        }
+        setValues(initial);
       } catch (err) {
-        toast.error("Gagal membaca struktur template.");
+        if (!cancelled) toast.error("Gagal membaca struktur template.");
       } finally {
-        setLoadingPlaceholders(false);
+        if (!cancelled) setLoadingPlaceholders(false);
       }
     };
     loadPlaceholders();
-  }, [selectedTemplateUuid, templates]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTemplateUuid, templates, formReloadKey]);
+
+  /** Prefill the form from an earlier generated document */
+  const handleDuplicate = async (uuid: string) => {
+    const toastId = toast.loading("Menyalin isian dokumen...");
+    try {
+      const detail = await getGeneratedDetail(uuid);
+      const templateUuid = detail.template?.uuid;
+      if (!templateUuid || !templates.some((t) => t.uuid === templateUuid)) {
+        toast.error("Template dokumen ini sudah tidak aktif.", { id: toastId });
+        return;
+      }
+      const snapshot = detail.inputSnapshot as GenerateDocumentSnapshot | null;
+      pendingDuplicateRef.current = {
+        templateUuid,
+        title: detail.title,
+        snapshot: snapshot && typeof snapshot === "object" && "placeholder" in snapshot ? snapshot : null,
+      };
+      toast.dismiss(toastId);
+      if (templateUuid === selectedTemplateUuid) {
+        // Same template: rebuild the form so the effect picks up the values
+        setFormReloadKey((k) => k + 1);
+      } else {
+        setSelectedTemplateUuid(templateUuid);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      toast.error("Gagal memuat dokumen sumber.", { id: toastId });
+    }
+  };
+
+  // Opened from history with ?from=<uuid>: duplicate once templates are loaded
+  const duplicateFromUrlRef = useRef(false);
+  useEffect(() => {
+    if (duplicateFromUrlRef.current || templates.length === 0) return;
+    const from = new URLSearchParams(window.location.search).get("from");
+    if (!from) return;
+    duplicateFromUrlRef.current = true;
+    window.history.replaceState(null, "", window.location.pathname);
+    handleDuplicate(from);
+  }, [templates]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,9 +331,14 @@ export default function DocumentGeneratorPage() {
 
       toast.success("Job berhasil ditambahkan! Memulai proses rendering...", { id: toastId });
       
-      // Reset form
-      setDocumentNumber("");
+      // Ready for the next document: number moves on to the new last + 1
       setTitle(selectedTemplate ? `Dokumen ${selectedTemplate.name}` : "");
+      const numbering = await getNextDocumentNumber().catch(() => null);
+      const nextNumber = numbering?.nextNumber || "";
+      setDocumentNumber(nextNumber);
+      if (placeholders.some((p) => p.key === NOMOR_SURAT_KEY)) {
+        setValues((v) => ({ ...v, [NOMOR_SURAT_KEY]: nextNumber }));
+      }
       
       // Clear dynamic attachments upload state
       setUserUploadAttachments(userUploadAttachments.map(att => ({ ...att, objectKey: "" })));
@@ -250,7 +378,7 @@ export default function DocumentGeneratorPage() {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Dynamic Form Workspace */}
-      <div className="lg:col-span-8 space-y-6">
+      <div className="lg:col-span-7 space-y-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-6">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
@@ -299,7 +427,14 @@ export default function DocumentGeneratorPage() {
                   <input
                     type="text"
                     value={documentNumber}
-                    onChange={(e) => setDocumentNumber(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      // Keep the letter's own nomor_surat in step while it still mirrors this field
+                      if (values[NOMOR_SURAT_KEY] === documentNumber) {
+                        setValues((v) => ({ ...v, [NOMOR_SURAT_KEY]: next }));
+                      }
+                      setDocumentNumber(next);
+                    }}
                     className="w-full px-4 py-2 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none"
                     placeholder="E.g. 001/SP/VII/2026"
                     required
@@ -427,7 +562,7 @@ export default function DocumentGeneratorPage() {
         {previewUrl && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 animate-in fade-in duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="font-bold text-lg text-slate-800 dark:text-slate-100">Live Preview: {previewTitle}</h3>
+              <h3 className="font-bold text-lg text-slate-800 dark:text-slate-100">Preview: {previewTitle}</h3>
               <button
                 onClick={() => setPreviewUrl(null)}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
@@ -442,8 +577,25 @@ export default function DocumentGeneratorPage() {
         )}
       </div>
 
-      {/* History and Status Polling list */}
-      <div className="lg:col-span-4 space-y-6">
+      {/* Live preview of the form, then history and status polling list */}
+      <div className="lg:col-span-5 space-y-6">
+        {selectedTemplateUuid && (
+          <DocumentLivePreview
+            url={livePreview.url}
+            status={livePreview.status}
+            error={livePreview.error}
+            updatedAt={livePreview.updatedAt}
+            enabled={livePreviewEnabled}
+            onToggle={toggleLivePreview}
+            onRefresh={livePreview.refresh}
+            note={
+              userUploadAttachments.length > 0
+                ? "Lampiran PDF tidak ditampilkan di live preview; akan digabung saat Render Dokumen."
+                : undefined
+            }
+          />
+        )}
+
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 h-fit">
           <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
             <h3 className="font-bold text-md text-slate-800 dark:text-slate-100 flex items-center">
@@ -519,6 +671,16 @@ export default function DocumentGeneratorPage() {
                           <FileDown className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                    )}
+
+                    {job.status !== "PROCESSING" && !job.tagihanId && (
+                      <button
+                        onClick={() => handleDuplicate(job.uuid)}
+                        className="p-1 hover:text-violet-600 rounded-md transition hover:bg-violet-50/20 cursor-pointer"
+                        title="Duplikat: isi form dari dokumen ini"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
                     )}
 
                     {job.status === "FAILED" && job.errorMessage && (

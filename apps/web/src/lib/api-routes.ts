@@ -133,6 +133,8 @@ export const API_ROUTES = {
     list: "/inventory",
     products: "/inventory/products",
     detail: (uuid: string) => `/inventory/${uuid}`,
+    exportPdf: "/inventory/export/pdf",
+    exportXlsx: "/inventory/export/xlsx",
   },
   stackCards: {
     list: "/stack-cards",
@@ -181,6 +183,8 @@ export const API_ROUTES = {
     detail: "/reports/stock-movement/detail",
     exportPdf: "/reports/stock-movement/export/pdf",
     exportCsv: "/reports/stock-movement/export/csv",
+    internal: "/reports/stock-movement/internal",
+    internalExportCsv: "/reports/stock-movement/internal/export/csv",
     analytics: {
       flowTrend: "/reports/analytics/flow-trend",
       stockInbound: "/reports/analytics/stock-inbound",
@@ -188,6 +192,7 @@ export const API_ROUTES = {
       stockFolderDetail: (uuid: string) => `/reports/analytics/stock-folders/${uuid}`,
       stockFolderItems: "/reports/analytics/stock-folders/items",
       banpangRealization: "/reports/analytics/banpang-realization",
+      banpangRealizationExportXlsx: "/reports/analytics/banpang-realization/export/xlsx",
       banpangFolders: "/reports/analytics/banpang-folders",
       banpangFolderDetail: (uuid: string) => `/reports/analytics/banpang-folders/${uuid}`,
       banpangFolderItems: "/reports/analytics/banpang-folders/items",
@@ -245,6 +250,8 @@ export const API_ROUTES = {
       placeholders: (uuid: string) => `/templates/${uuid}/placeholders`,
     },
     generate: "/document/generate",
+    livePreview: "/document/preview",
+    nextNumber: "/document/next-number",
     generated: {
       list: "/document/generated",
       detail: (uuid: string) => `/document/generated/${uuid}`,

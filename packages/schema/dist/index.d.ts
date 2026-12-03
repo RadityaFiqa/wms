@@ -4,6 +4,7 @@ export * from "./quantity-expression";
 export * from "./analytics";
 export * from "./inventory";
 export * from "./spk-perawatan";
+export * from "./internal-transfer";
 export declare const LoginSchema: z.ZodObject<{
     email: z.ZodString;
     password: z.ZodString;
@@ -1245,6 +1246,38 @@ export declare const GenerateDocumentSchema: z.ZodObject<{
     }[] | undefined;
 }>;
 export type GenerateDocumentInput = z.infer<typeof GenerateDocumentSchema>;
+/** Live preview while filling the form: rendered on the fly, never stored */
+export declare const PreviewDocumentSchema: z.ZodObject<Pick<{
+    templateId: z.ZodUnion<[z.ZodNumber, z.ZodString]>;
+    title: z.ZodString;
+    documentNumber: z.ZodString;
+    placeholder: z.ZodRecord<z.ZodString, z.ZodAny>;
+    attachments: z.ZodDefault<z.ZodOptional<z.ZodArray<z.ZodObject<{
+        type: z.ZodEnum<["PDF"]>;
+        objectKey: z.ZodString;
+    }, "strip", z.ZodTypeAny, {
+        type: "PDF";
+        objectKey: string;
+    }, {
+        type: "PDF";
+        objectKey: string;
+    }>, "many">>>;
+}, "templateId" | "placeholder">, "strip", z.ZodTypeAny, {
+    templateId: string | number;
+    placeholder: Record<string, any>;
+}, {
+    templateId: string | number;
+    placeholder: Record<string, any>;
+}>;
+export type PreviewDocumentInput = z.infer<typeof PreviewDocumentSchema>;
+/** Saved on generic generations so a document can be duplicated later */
+export interface GenerateDocumentSnapshot {
+    placeholder: Record<string, any>;
+    attachments: Array<{
+        type: "PDF";
+        objectKey: string;
+    }>;
+}
 export declare const BulkApproveSchema: z.ZodObject<{
     ids: z.ZodArray<z.ZodString, "many">;
 }, "strip", z.ZodTypeAny, {

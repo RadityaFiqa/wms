@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** Secondary unit of a product: weight in Kg or volume in L */
 export type SecondaryUnit = "Kg" | "L";
 
@@ -47,6 +49,8 @@ export interface InventoryListSummary {
   commodities: InventoryCommoditySummary[];
   /** Programs (SPHP, BANTUAN PANGAN) found in the stocked products, for the category filter */
   programs: string[];
+  /** Gudang (building) with stock in the whole warehouse, e.g. GBB 01, GKP — for the gudang filter */
+  gudangs: string[];
 }
 
 export interface InventoryListResponse {
@@ -59,3 +63,30 @@ export interface InventoryListResponse {
 export const KARTU_TUMPUKAN_KANWIL = "KALIMANTAN SELATAN";
 /** City written before the date in the Kartu Tumpukan signature block */
 export const KARTU_TUMPUKAN_SIGN_CITY = "Banjarbaru";
+
+// ---------------------------------------------------------------------------
+// Gudang (building) filter and stock report exports
+// ---------------------------------------------------------------------------
+
+/** Gudang of a location: the part before the first "/", e.g. "GBB 01/A01.1.1" -> "GBB 01" */
+export function getGudangName(locationName?: string | null): string {
+  return (locationName || "").split("/")[0].trim() || "-";
+}
+
+/** "[2029-04-09] LT9684670/04/2026/13040" -> { expDate: "2029-04-09", lot: "LT9684670/04/2026/13040" } */
+export function splitLotName(lotName?: string | null): { expDate: string | null; lot: string } {
+  const value = (lotName || "").trim();
+  const match = value.match(/^\[(\d{4}-\d{2}-\d{2})\]\s*(.*)$/);
+  if (match) return { expDate: match[1], lot: match[2] || "-" };
+  return { expDate: null, lot: value || "-" };
+}
+
+/** Filters shared by the inventory list and its PDF / Excel exports */
+export const InventoryExportQuerySchema = z.object({
+  search: z.string().trim().optional(),
+  /** Commodity (BERAS) or program (SPHP) */
+  category: z.string().trim().optional(),
+  /** Gudang such as "GBB 01"; empty = all */
+  gudang: z.string().trim().optional(),
+});
+export type InventoryExportQueryInput = z.infer<typeof InventoryExportQuerySchema>;

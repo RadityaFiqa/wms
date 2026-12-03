@@ -14,7 +14,9 @@ import {
   Calendar,
   X,
   History,
+  Copy,
 } from "lucide-react";
+import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
 import PdfViewer from "@/components/PdfViewer";
 
@@ -344,6 +346,18 @@ export default function DocumentHistoryPage() {
                           </button>
                         </>
                       )}
+
+                      {doc.status !== "PROCESSING" &&
+                        !doc.tagihanId &&
+                        hasPermission("create", "DocumentGenerated") && (
+                          <Link
+                            href={`/document-generator?from=${doc.uuid}`}
+                            className="inline-flex items-center justify-center p-2 text-slate-500 hover:text-violet-600 hover:bg-violet-50/20 rounded-lg cursor-pointer transition"
+                            title="Duplikat: buat dokumen baru dari isian ini"
+                          >
+                            <Copy className="h-4 w-4" />
+                          </Link>
+                        )}
 
                       {hasPermission("delete", "DocumentGenerated") && (
                         <button

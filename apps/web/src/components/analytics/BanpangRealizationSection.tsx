@@ -18,6 +18,7 @@ import {
 } from "@dnd-kit/core";
 import {
   CalendarRange,
+  FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
@@ -32,12 +33,13 @@ import {
   Truck,
 } from "lucide-react";
 import { toast } from "sonner";
-import type {
-  BanpangGroup,
-  BanpangProductQty,
-  BanpangRealizationResponse,
-  BanpangRow,
-  BanpangSummary,
+import {
+  filterBanpangGroups,
+  type BanpangGroup,
+  type BanpangProductQty,
+  type BanpangRealizationResponse,
+  type BanpangRow,
+  type BanpangSummary,
 } from "@bulog-wms/schema";
 import SummaryCard from "@/components/analytics/SummaryCard";
 import { Chevron, summaryClass } from "@/components/analytics/InboundSenderList";
@@ -55,6 +57,7 @@ import {
   moveBanpangSalesOrder,
   renameBanpangFolder,
   useBanpangRealization,
+  useBanpangRealizationExport,
 } from "@/hooks/useAnalytics";
 import { useAuthStore } from "@/store/auth";
 
@@ -111,27 +114,6 @@ interface RowDragData {
   soNumber: string;
   destination: string;
   fromFolderUuid: string | null;
-}
-
-const rowMatches = (row: BanpangRow, q: string) =>
-  row.destination.toLowerCase().includes(q) ||
-  row.soNumber.toLowerCase().includes(q) ||
-  row.documents.some((doc) => doc.documentNumber.toLowerCase().includes(q));
-
-/**
- * Keeps the rows that match the search (kecamatan, SO or document number); a matching
- * folder name keeps the whole folder. Without a search, empty folders stay so they
- * remain drop targets.
- */
-function filterGroups(groups: BanpangGroup[], search: string): BanpangGroup[] {
-  const q = search.trim().toLowerCase();
-  if (!q) return groups;
-  return groups
-    .map((g) => {
-      if (g.folder && g.folder.name.toLowerCase().includes(q)) return g;
-      return { ...g, rows: g.rows.filter((r) => rowMatches(r, q)) };
-    })
-    .filter((g) => g.rows.length > 0 || (g.folder && g.folder.name.toLowerCase().includes(q)));
 }
 
 /** Grip that starts dragging a row; sits inside a <summary>, so clicks must not toggle it */
@@ -449,7 +431,7 @@ function SalesOrderList({ data, search }: { data: BanpangRealizationResponse; se
     useSensor(KeyboardSensor),
   );
 
-  const visible = useMemo(() => filterGroups(data.groups, search), [data, search]);
+  const visible = useMemo(() => filterBanpangGroups(data.groups, search), [data, search]);
   const forceOpen = search.trim().length > 0;
   const folderGroups = visible.filter((g) => g.folder);
   const ungrouped = visible.find((g) => !g.folder);
@@ -553,6 +535,22 @@ export default function BanpangRealizationSection({ cardClass }: { cardClass: st
     endDate: validRange ? endDate : "",
   });
   const totals = realization?.totals;
+  const { exportBanpangRealization } = useBanpangRealizationExport();
+  const [exporting, setExporting] = useState(false);
+
+  // The file follows the date range and the search, like the list below
+  const handleExport = async () => {
+    setExporting(true);
+    const toastId = toast.loading("Membuat berkas Excel...");
+    try {
+      await exportBanpangRealization({ startDate, endDate, search: searchInput });
+      toast.success("Berkas Excel berhasil diunduh.", { id: toastId });
+    } catch {
+      toast.error("Gagal mengekspor berkas Excel.", { id: toastId });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -633,6 +631,15 @@ export default function BanpangRealizationSection({ cardClass }: { cardClass: st
                 className={`${inputClass} pl-9 sm:w-64`}
               />
             </div>
+            <button
+              type="button"
+              onClick={() => void handleExport()}
+              disabled={!validRange || !realization || exporting}
+              className="col-span-2 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              {exporting ? "Mengekspor..." : "Ekspor Excel"}
+            </button>
           </div>
         </div>
 

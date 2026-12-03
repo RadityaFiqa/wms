@@ -6,10 +6,14 @@ import {
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
+import { parseSdiNomorSurat, suggestSdiNomorSurat } from '@bulog-wms/schema';
 import type {
   GenerateDocumentInput,
+  GenerateDocumentSnapshot,
+  PreviewDocumentInput,
   TagihanDocumentPurpose,
 } from '@bulog-wms/schema';
+import { DocumentRenderService } from '@/modules/document/document-render.service';
 import type { Prisma } from '@prisma/client';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -43,7 +47,17 @@ export class DocumentGenerationService {
     private readonly storageService: StorageService,
     private readonly warehouseContext: WarehouseContextService,
     @InjectQueue('document-generation') private readonly documentQueue: Queue,
+    private readonly renderService: DocumentRenderService,
   ) {}
+
+  /**
+   * Render the template with the current form values for the live preview;
+   * synchronous and not stored.
+   */
+  async preview(body: PreviewDocumentInput): Promise<Buffer> {
+    const template = await this.resolveActiveTemplate(body.templateId);
+    return this.renderService.renderPreview(template, body.placeholder);
+  }
 
   /**
    * Request document generation
@@ -58,6 +72,10 @@ export class DocumentGenerationService {
       documentNumber: body.documentNumber,
       userId,
       warehouseId,
+      inputSnapshot: {
+        placeholder: body.placeholder,
+        attachments: body.attachments || [],
+      },
     });
 
     await this.enqueueGeneration({
@@ -73,6 +91,57 @@ export class DocumentGenerationService {
       uuid: documentGenerated.uuid,
       status: documentGenerated.status,
     };
+  }
+
+  /**
+   * Next SDI number for this warehouse. The sequence restarts every month:
+   * highest number of this month's generated documents (any template, Tagihan
+   * included) + 1, or 1 for the first letter of the month.
+   */
+  async nextDocumentNumber(): Promise<{ lastNumber: string | null; nextNumber: string }> {
+    const warehouseId = this.warehouseContext.getWarehouseId();
+    const recent = await this.prisma.documentGenerated.findMany({
+      where: {
+        warehouseId,
+        deletedAt: null,
+        status: { not: 'FAILED' },
+        documentNumber: { startsWith: 'SDI', mode: 'insensitive' },
+      },
+      orderBy: { generatedAt: 'desc' },
+      take: 300,
+      select: { documentNumber: true },
+    });
+
+    const timeZone = this.timeZone();
+    const [month, year] = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      month: 'numeric',
+      year: 'numeric',
+    })
+      .format(new Date())
+      .split('/')
+      .map(Number);
+
+    const numbers = recent.map((d) => d.documentNumber);
+    // Most recent SDI number of this month, for display
+    const lastNumber =
+      numbers.find((n) => {
+        const parsed = parseSdiNomorSurat(n);
+        return parsed?.month === month && parsed?.year === year;
+      }) ?? null;
+
+    return { lastNumber, nextNumber: suggestSdiNomorSurat(numbers, month, year) };
+  }
+
+  /** Client time zone for the document date; invalid values fall back */
+  private timeZone() {
+    const tz = this.warehouseContext.getTimezone();
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: tz });
+      return tz || 'Asia/Jakarta';
+    } catch {
+      return 'Asia/Jakarta';
+    }
   }
 
   /**
@@ -112,6 +181,8 @@ export class DocumentGenerationService {
       documentNumber: string;
       userId: number;
       warehouseId?: number | null;
+      /** Form values, kept so the document can be duplicated */
+      inputSnapshot?: GenerateDocumentSnapshot;
       tagihan?: {
         tagihanId: number;
         tagihanPurpose: TagihanDocumentPurpose;
@@ -132,7 +203,9 @@ export class DocumentGenerationService {
         warehouseId: params.warehouseId,
         tagihanId: params.tagihan?.tagihanId,
         tagihanPurpose: params.tagihan?.tagihanPurpose,
-        inputSnapshot: params.tagihan?.inputSnapshot,
+        inputSnapshot:
+          params.tagihan?.inputSnapshot ??
+          (params.inputSnapshot as unknown as Prisma.InputJsonValue | undefined),
       },
     });
   }

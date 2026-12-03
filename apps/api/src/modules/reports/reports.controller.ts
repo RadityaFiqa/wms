@@ -14,6 +14,12 @@ import { PoliciesGuard } from '../casl/policies.guard';
 import { CheckPolicies } from '../casl/policies.decorator';
 import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
+import { ZodValidationPipe } from '@/core/pipes/zod-validation.pipe';
+import { ReportsInternalService } from '@/modules/reports/reports-internal.service';
+import {
+  InternalTransferQuerySchema,
+  type InternalTransferQueryInput,
+} from '@bulog-wms/schema';
 
 @Controller('reports/stock-movement')
 @UseGuards(JwtAuthGuard, WarehouseGuard, PoliciesGuard)
@@ -22,7 +28,43 @@ export class ReportsController {
   constructor(
     private readonly service: ReportsService,
     private readonly warehouseContext: WarehouseContextService,
+    private readonly internalService: ReportsInternalService,
   ) {}
+
+  /** Tab Internal: done internal transfers (mostly between stacks) in the period */
+  @Get('internal')
+  @CheckPolicies((ability) => ability.can('read', 'Report'))
+  async getInternal(
+    @Query(new ZodValidationPipe(InternalTransferQuerySchema))
+    query: InternalTransferQueryInput,
+  ) {
+    return this.internalService.getInternalTransfers(this.requireWarehouseId(), query);
+  }
+
+  @Get('internal/export/csv')
+  @CheckPolicies((ability) => ability.can('read', 'Report'))
+  async exportInternalCsv(
+    @Query(new ZodValidationPipe(InternalTransferQuerySchema))
+    query: InternalTransferQueryInput,
+    @Res() res: any,
+  ) {
+    const csv = await this.internalService.generateInternalCsv(this.requireWarehouseId(), query);
+    res.set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename=mutasi-internal-${query.startDate}-${query.endDate}.csv`,
+    });
+    res.send(Buffer.from(csv));
+  }
+
+  private requireWarehouseId() {
+    const warehouseId = this.warehouseContext.getWarehouseId();
+    if (!warehouseId) {
+      throw new BadRequestException(
+        'Warehouse context (header x-warehouse-id) diperlukan.',
+      );
+    }
+    return warehouseId;
+  }
 
   @Get()
   @CheckPolicies((ability) => ability.can('read', 'Report'))

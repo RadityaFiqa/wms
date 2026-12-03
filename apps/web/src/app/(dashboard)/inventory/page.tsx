@@ -20,6 +20,9 @@ import {
   FileText,
   CheckCircle2,
   Weight,
+  Warehouse,
+  FileSpreadsheet,
+  Loader2,
   type LucideIcon,
 } from "lucide-react";
 import type {
@@ -39,30 +42,43 @@ export default function InventoryPage() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [category, setCategory] = useState("");
+  // Gudang (building) such as GBB 01; empty = all
+  const [gudang, setGudang] = useState("");
+  const [exporting, setExporting] = useState<"pdf" | "xlsx" | null>(null);
 
   const { activeWarehouse } = useAuthStore();
 
   // Custom hook for paginated stock data and PDF generation
-  const { inventoryData, isLoading, refresh, exportPdf } =
+  const { inventoryData, isLoading, refresh, exportPdf, exportXlsx } =
     useInventory({
       search: debouncedSearch,
       page,
       limit,
       category: category || undefined,
+      gudang: gudang || undefined,
     });
 
-  const handleExportPdf = async () => {
+  /** Exports follow the filters on screen: search, komoditas and gudang */
+  const handleExport = async (kind: "pdf" | "xlsx") => {
     if (!activeWarehouse) {
       toast.error("Gudang aktif tidak terdeteksi.");
       return;
     }
-
-    const toastId = toast.loading("Membuat berkas laporan PDF...");
+    const label = kind === "pdf" ? "PDF" : "Excel";
+    setExporting(kind);
+    const toastId = toast.loading(`Membuat laporan stok ${label}...`);
     try {
-      await exportPdf(debouncedSearch);
-      toast.success("Laporan PDF berhasil diunduh.", { id: toastId });
+      const filters = {
+        search: debouncedSearch || undefined,
+        category: category || undefined,
+        gudang: gudang || undefined,
+      };
+      await (kind === "pdf" ? exportPdf(filters) : exportXlsx(filters));
+      toast.success(`Laporan stok ${label} berhasil diunduh.`, { id: toastId });
     } catch (e: any) {
-      toast.error("Gagal mengekspor laporan ke PDF.", { id: toastId });
+      toast.error(`Gagal mengekspor laporan stok ke ${label}.`, { id: toastId });
+    } finally {
+      setExporting(null);
     }
   };
 
@@ -77,6 +93,7 @@ export default function InventoryPage() {
     secondaryTotals: [],
     commodities: [],
     programs: [],
+    gudangs: [],
   };
 
   // Total, reserved and available stock in Kg and L, from the per-commodity summary
@@ -111,10 +128,27 @@ export default function InventoryPage() {
         </div>
         <div className="flex items-center space-x-3">
           <button
-            onClick={handleExportPdf}
-            className="flex items-center justify-center bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer text-sm dark:bg-slate-900 dark:border-slate-800 dark:hover:bg-slate-800/60 dark:text-slate-200"
+            onClick={() => handleExport("xlsx")}
+            disabled={exporting !== null}
+            className="flex items-center justify-center bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer text-sm disabled:opacity-60 dark:bg-slate-900 dark:border-slate-800 dark:hover:bg-slate-800/60 dark:text-slate-200"
           >
-            <FileText className="h-4.5 w-4.5 mr-2 text-slate-500 dark:text-slate-400" />
+            {exporting === "xlsx" ? (
+              <Loader2 className="h-4.5 w-4.5 mr-2 animate-spin text-emerald-600" />
+            ) : (
+              <FileSpreadsheet className="h-4.5 w-4.5 mr-2 text-emerald-600 dark:text-emerald-400" />
+            )}
+            Ekspor Excel
+          </button>
+          <button
+            onClick={() => handleExport("pdf")}
+            disabled={exporting !== null}
+            className="flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer text-sm disabled:opacity-60"
+          >
+            {exporting === "pdf" ? (
+              <Loader2 className="h-4.5 w-4.5 mr-2 animate-spin" />
+            ) : (
+              <FileText className="h-4.5 w-4.5 mr-2" />
+            )}
             Cetak PDF
           </button>
         </div>
@@ -173,6 +207,32 @@ export default function InventoryPage() {
               }}
               className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-lg pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-blue-500 focus:bg-white dark:bg-slate-800/40 dark:border-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
             />
+          </div>
+        </div>
+
+        <div className="sm:w-48">
+          <label
+            htmlFor="inventory-gudang"
+            className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2"
+          >
+            Gudang
+          </label>
+          <div className="relative">
+            <Warehouse className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 pointer-events-none" />
+            <select
+              id="inventory-gudang"
+              value={gudang}
+              onChange={(e) => {
+                setGudang(e.target.value);
+                setPage(1);
+              }}
+              className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-lg pl-9 pr-3 py-2 text-sm font-bold focus:outline-none focus:border-blue-500 focus:bg-white cursor-pointer transition dark:bg-slate-800/40 dark:border-slate-800 dark:text-slate-200 dark:focus:bg-slate-900"
+            >
+              <option value="">Semua gudang</option>
+              {summary.gudangs.map((g) => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -296,7 +356,7 @@ export default function InventoryPage() {
                   return (
                     <React.Fragment key={inv.uuid}>
                       {isNewGroup && <CommodityHeaderRow category={inv.category} commodity={commodity} />}
-                      <ProductRow product={inv} />
+                      <ProductRow product={inv} gudang={gudang || undefined} />
                     </React.Fragment>
                   );
                 })
@@ -452,9 +512,11 @@ function CommodityHeaderRow({
  */
 interface ProductRowProps {
   product: InventoryListItem;
+  /** Expanded locations follow the gudang filter */
+  gudang?: string;
 }
 
-function ProductRow({ product }: ProductRowProps) {
+function ProductRow({ product, gudang }: ProductRowProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
   return (
@@ -516,7 +578,7 @@ function ProductRow({ product }: ProductRowProps) {
             colSpan={7}
             className="bg-slate-50/50 px-8 py-5 border-b border-slate-200 dark:bg-slate-800/40 dark:border-slate-800"
           >
-            <ProductDetailSection productUuid={product.uuid} secondaryUnit={product.secondaryUnit} />
+            <ProductDetailSection productUuid={product.uuid} secondaryUnit={product.secondaryUnit} gudang={gudang} />
           </td>
         </tr>
       )}
@@ -530,11 +592,13 @@ function ProductRow({ product }: ProductRowProps) {
 function ProductDetailSection({
   productUuid,
   secondaryUnit,
+  gudang,
 }: {
   productUuid: string;
   secondaryUnit: SecondaryUnit | null;
+  gudang?: string;
 }) {
-  const { detailData, isLoading, error } = useInventoryDetail(productUuid);
+  const { detailData, isLoading, error } = useInventoryDetail(productUuid, gudang);
 
   if (isLoading) {
     return (

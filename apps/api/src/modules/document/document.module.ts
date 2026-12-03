@@ -8,6 +8,7 @@ import { DocumentTemplateService } from './document-template.service';
 import { DocumentGenerationController } from './document-generation.controller';
 import { DocumentGenerationService } from './document-generation.service';
 import { DocumentProcessor } from './document-processor';
+import { DocumentRenderService } from '@/modules/document/document-render.service';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { DocumentProcessor } from './document-processor';
     DocumentTemplateService,
     DocumentGenerationService,
     DocumentProcessor,
+    DocumentRenderService,
   ],
   exports: [DocumentTemplateService, DocumentGenerationService],
 })

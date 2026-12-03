@@ -6,6 +6,7 @@ import { useAuthStore } from "@/store/auth";
 import type {
   BanpangFolder,
   BanpangFolderNameInput,
+  BanpangRealizationExportQueryInput,
   BanpangRealizationQueryInput,
   BanpangRealizationResponse,
   CreateStockFolderInput,
@@ -144,6 +145,39 @@ export async function moveBanpangSalesOrder(input: MoveBanpangSalesOrderInput) {
   await refreshBanpangRealization();
 }
 
+/** Saves a blob response as a file */
+function downloadBlob(data: BlobPart, type: string, filename: string) {
+  const blobUrl = window.URL.createObjectURL(new Blob([data], { type }));
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(blobUrl);
+}
+
+/** Downloads the Banpang realization as a spreadsheet, with the same range and search as the list */
+export function useBanpangRealizationExport() {
+  const exportBanpangRealization = useCallback(async (query: BanpangRealizationExportQueryInput) => {
+    const res = await api.get(
+      `${API_ROUTES.reports.analytics.banpangRealizationExportXlsx}${toQueryString({
+        startDate: query.startDate,
+        endDate: query.endDate,
+        search: query.search?.trim(),
+      })}`,
+      { responseType: "blob" },
+    );
+    downloadBlob(
+      res.data,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      `banpang-realization-${query.startDate}_${query.endDate}.xlsx`,
+    );
+  }, []);
+
+  return { exportBanpangRealization };
+}
+
 // Folders live in the stock inbound response, so every change refetches it
 const refreshStockInbound = () =>
   mutate((key) => Array.isArray(key) && key[0] === API_ROUTES.reports.analytics.stockInbound);
@@ -190,16 +224,9 @@ export function useStockInboundExport() {
       const res = await api.get(`${url}${toQueryString({ search: search?.trim() })}`, {
         responseType: "blob",
       });
-      const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type }));
       const now = new Date();
       const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.setAttribute("download", `stok-inbound-${date}.${format}`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(blobUrl);
+      downloadBlob(res.data, type, `stok-inbound-${date}.${format}`);
     },
     [],
   );

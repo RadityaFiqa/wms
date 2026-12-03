@@ -19,6 +19,12 @@ import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';
 import { AuditLogAction } from '../audit-log/audit-log.decorator';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { InventoryReportService } from '@/modules/inventory/inventory-report.service';
+import { ZodValidationPipe } from '@/core/pipes/zod-validation.pipe';
+import {
+  InventoryExportQuerySchema,
+  type InventoryExportQueryInput,
+} from '@bulog-wms/schema';
 
 @Controller('inventory')
 @UseGuards(JwtAuthGuard, WarehouseGuard, PoliciesGuard)
@@ -28,6 +34,7 @@ export class InventoryController {
     private readonly service: InventoryService,
     private readonly warehouseContext: WarehouseContextService,
     private readonly prisma: PrismaService,
+    private readonly reportService: InventoryReportService,
   ) {}
 
   @Get()
@@ -37,6 +44,7 @@ export class InventoryController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('category') category?: string,
+    @Query('gudang') gudang?: string,
   ) {
     const warehouseId = this.warehouseContext.getWarehouseId();
     if (!warehouseId) {
@@ -49,6 +57,7 @@ export class InventoryController {
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
       category: category || undefined,
+      gudang: gudang || undefined,
     });
   }
 
@@ -157,27 +166,46 @@ export class InventoryController {
     };
   }
 
+  /** Laporan Stok PDF: summary per product (and gudang) plus detail per location and lot */
   @Get('export/pdf')
   @CheckPolicies((ability) => ability.can('read', 'Inventory'))
-  async exportPdf(@Res() res: any, @Query('search') search?: string) {
+  async exportPdf(
+    @Res() res: any,
+    @Query(new ZodValidationPipe(InventoryExportQuerySchema)) query: InventoryExportQueryInput,
+  ) {
+    const file = await this.reportService.generatePdf(this.requireWarehouseId(), query);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${file.filename}"`,
+      'Content-Length': file.buffer.length,
+    });
+    res.end(file.buffer);
+  }
+
+  /** Laporan Stok Excel: sheet Ringkasan + sheet Detail (per lot) */
+  @Get('export/xlsx')
+  @CheckPolicies((ability) => ability.can('read', 'Inventory'))
+  async exportXlsx(
+    @Res() res: any,
+    @Query(new ZodValidationPipe(InventoryExportQuerySchema)) query: InventoryExportQueryInput,
+  ) {
+    const file = await this.reportService.generateXlsx(this.requireWarehouseId(), query);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${file.filename}"`,
+      'Content-Length': file.buffer.length,
+    });
+    res.end(file.buffer);
+  }
+
+  private requireWarehouseId() {
     const warehouseId = this.warehouseContext.getWarehouseId();
     if (!warehouseId) {
       throw new BadRequestException(
         'Warehouse context (header x-warehouse-id) diperlukan.',
       );
     }
-
-    const pdfBuffer = await this.service.generatePdfReport(warehouseId, {
-      search,
-    });
-
-    res.set({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename=inventory-report-${Date.now()}.pdf`,
-      'Content-Length': pdfBuffer.length,
-    });
-
-    res.end(pdfBuffer);
+    return warehouseId;
   }
 
   @Get('locations')
@@ -197,14 +225,14 @@ export class InventoryController {
 
   @Get(':uuid')
   @CheckPolicies((ability) => ability.can('read', 'Inventory'))
-  async findDetail(@Param('uuid') uuid: string) {
+  async findDetail(@Param('uuid') uuid: string, @Query('gudang') gudang?: string) {
     const warehouseId = this.warehouseContext.getWarehouseId();
     if (!warehouseId) {
       throw new BadRequestException(
         'Warehouse context (header x-warehouse-id) diperlukan.',
       );
     }
-    return this.service.findDetail(warehouseId, uuid);
+    return this.service.findDetail(warehouseId, uuid, gudang || undefined);
   }
 
   private async prismaFindAccountByWarehouseId(warehouseId: number) {

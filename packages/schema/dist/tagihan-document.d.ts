@@ -46,6 +46,27 @@ export declare function formatPeriodeId(start: Date | string, end: Date | string
  * zero padding. Returns "" when there is nothing to increment.
  */
 export declare function suggestNextNomorSurat(last?: string | null): string;
+/**
+ * Running sequence, month and year of an SDI number,
+ * e.g. "SDI- 28/16200/11/2026" -> { seq: 28, month: 11, year: 2026 }
+ */
+export declare function parseSdiNomorSurat(value?: string | null): {
+    seq: number;
+    month: number | null;
+    year: number | null;
+} | null;
+/**
+ * Suggested SDI number for the given month. The running sequence restarts
+ * every month: highest sequence already used in that month + 1, otherwise 1,
+ * formatted like the most recent SDI number.
+ */
+export declare function suggestSdiNomorSurat(recentNumbers: string[], month: number, year: number): string;
+/**
+ * Next SDI number after `last`: running sequence + 1 and the trailing
+ * "/MM/YYYY" moved to the given month, keeping the original spacing and
+ * zero padding ("SDI-28/16200/11/2026" -> "SDI-29/16200/12/2026").
+ */
+export declare function nextSdiNomorSurat(last: string | null | undefined, month: number, year: number): string;
 export interface WorkerAllocation {
     id: string;
     amount: number;

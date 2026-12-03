@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import useSWR, { mutate } from "swr";
 import { api } from "@/lib/axios";
 import { API_ROUTES } from "@/lib/api-routes";
+import type { PreviewDocumentInput } from "@bulog-wms/schema";
 
 export function useDocumentGenerator() {
   // 1. Categories (reused from digitalSignature)
@@ -134,6 +135,27 @@ export function useDocumentGenerator() {
     return res.data;
   }, []);
 
+  /** Live preview PDF of unsaved form values (not stored) */
+  const renderLivePreview = useCallback(
+    async (payload: PreviewDocumentInput, signal?: AbortSignal) => {
+      const res = await api.post(API_ROUTES.documentGenerator.livePreview, payload, {
+        responseType: "blob",
+        signal,
+        timeout: 120_000,
+      });
+      return res.data as Blob;
+    },
+    [],
+  );
+
+  /** Suggested SDI number: last generated in this warehouse + 1 */
+  const getNextDocumentNumber = useCallback(async () => {
+    const res = await api.get<{ lastNumber: string | null; nextNumber: string }>(
+      API_ROUTES.documentGenerator.nextNumber,
+    );
+    return res.data;
+  }, []);
+
   const getGeneratedHistory = useCallback(
     async (params: {
       page?: number;
@@ -217,6 +239,8 @@ export function useDocumentGenerator() {
     getPlaceholders,
     updatePlaceholders,
     generateDocument,
+    renderLivePreview,
+    getNextDocumentNumber,
     getGeneratedHistory,
     getGeneratedDetail,
     getPreviewUrl,

@@ -3,18 +3,9 @@ import { Job } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
-import { PDFDocument } from 'pdf-lib';
-import PizZip = require('pizzip');
-import Docxtemplater = require('docxtemplater');
-import * as fs from 'fs';
-import * as path from 'path';
-import { pathToFileURL } from 'url';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import * as crypto from 'crypto';
 import type { TagihanAttachmentJobData } from '@/modules/document/document-generation.service';
-
-const execAsync = promisify(exec);
+import { DocumentRenderService } from '@/modules/document/document-render.service';
 
 @Processor('document-generation')
 export class DocumentProcessor extends WorkerHost {
@@ -23,100 +14,9 @@ export class DocumentProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storageService: StorageService,
+    private readonly renderService: DocumentRenderService,
   ) {
     super();
-  }
-
-  /**
-   * Helper to run LibreOffice headless conversion
-   */
-  private async convertDocxToPdf(docxBuffer: Buffer): Promise<Buffer> {
-    const tempDir = path.join(process.cwd(), 'temp-doc-gen');
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
-
-    const uniqueId = crypto.randomUUID();
-    const tempDocxPath = path.join(tempDir, `${uniqueId}.docx`);
-    const tempPdfPath = path.join(tempDir, `${uniqueId}.pdf`);
-
-    // Write DOCX buffer to temp file
-    fs.writeFileSync(tempDocxPath, docxBuffer);
-
-    // Get LibreOffice path (defaulting to standard installation per platform)
-    const sofficePath =
-      process.env.LIBREOFFICE_PATH ||
-      (process.platform === 'win32'
-        ? 'C:\\Program Files\\LibreOffice\\program\\soffice.exe'
-        : 'soffice');
-
-    // Isolated user profile per conversion: soffice refuses to run concurrently
-    // on a shared profile (it silently hands off to the running instance).
-    const profileDir = path.join(tempDir, `lo-profile-${uniqueId}`);
-    const profileUrl = pathToFileURL(profileDir).href;
-
-    try {
-      this.logger.log(
-        `Converting DOCX to PDF using LibreOffice: ${sofficePath}`,
-      );
-
-      // Execute soffice conversion
-      const cmd = `"${sofficePath}" "-env:UserInstallation=${profileUrl}" --headless --norestore --convert-to pdf --outdir "${tempDir}" "${tempDocxPath}"`;
-      await execAsync(cmd, { timeout: 120_000 });
-
-      if (!fs.existsSync(tempPdfPath)) {
-        throw new Error('LibreOffice did not generate the PDF file.');
-      }
-
-      // Read PDF buffer
-      const pdfBuffer = fs.readFileSync(tempPdfPath);
-      return pdfBuffer;
-    } catch (error: any) {
-      this.logger.error(`LibreOffice conversion failed: ${error.message}`);
-      throw error;
-    } finally {
-      // Clean up temp files
-      try {
-        if (fs.existsSync(tempDocxPath)) fs.unlinkSync(tempDocxPath);
-        if (fs.existsSync(tempPdfPath)) fs.unlinkSync(tempPdfPath);
-        fs.rmSync(profileDir, { recursive: true, force: true });
-      } catch (e) {
-        this.logger.warn(`Failed to clean up temp files: ${e}`);
-      }
-    }
-  }
-
-  /**
-   * Helper to merge multiple PDF buffers
-   */
-  private async mergePdfBuffers(buffers: Buffer[]): Promise<Buffer> {
-    if (buffers.length === 0) {
-      throw new Error('No PDF buffers to merge.');
-    }
-    if (buffers.length === 1) {
-      return buffers[0];
-    }
-
-    const mergedPdf = await PDFDocument.create();
-    for (const buffer of buffers) {
-      const pdf = await PDFDocument.load(buffer);
-      const copiedPages = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
-      copiedPages.forEach((page) => mergedPdf.addPage(page));
-    }
-    return Buffer.from(await mergedPdf.save());
-  }
-
-  /**
-   * Helper to compile a DOCX template using docxtemplater
-   */
-  private compileDocx(templateBuffer: Buffer, data: any): Buffer {
-    const zip = new PizZip(templateBuffer);
-    const doc = new Docxtemplater(zip, {
-      paragraphLoop: true,
-      linebreaks: true,
-    });
-    doc.render(data);
-    return doc.getZip().generate({ type: 'nodebuffer' });
   }
 
   /**
@@ -154,12 +54,12 @@ export class DocumentProcessor extends WorkerHost {
       // Compile Main Template
       this.logger.log('Compiling main template DOCX...');
       await this.setProgress(id, 20, 'RENDERING');
-      const mainDocxBuffer = this.compileDocx(mainTemplateBuffer, placeholder);
+      const mainDocxBuffer = this.renderService.compileDocx(mainTemplateBuffer, placeholder);
 
       // Convert Main DOCX to PDF
       this.logger.log('Converting main DOCX to PDF...');
       await this.setProgress(id, 40, 'CONVERTING');
-      const mainPdfBuffer = await this.convertDocxToPdf(mainDocxBuffer);
+      const mainPdfBuffer = await this.renderService.convertDocxToPdf(mainDocxBuffer);
       await this.setProgress(id, 60, 'MERGING');
 
       // 2. Process Document Assembly
@@ -175,23 +75,8 @@ export class DocumentProcessor extends WorkerHost {
       );
       let userUploadIndex = 0;
 
-      // Helper to evaluate assembly conditions (simple evaluation of placeholder values)
-      const evaluateCondition = (conditionStr?: string | null): boolean => {
-        if (!conditionStr) return true;
-        try {
-          // Condition format e.g. "HAS_BA == true" or "someVar == 'value'"
-          // We can construct a simple safe JS expression evaluator using placeholder keys
-          const keys = Object.keys(placeholder);
-          const values = Object.values(placeholder);
-          const fn = new Function(...keys, `return ${conditionStr};`);
-          return fn(...values);
-        } catch (e) {
-          this.logger.warn(
-            `Failed to evaluate condition "${conditionStr}": ${e}`,
-          );
-          return false; // Fail safe
-        }
-      };
+      const evaluateCondition = (conditionStr?: string | null) =>
+        this.renderService.evaluateCondition(conditionStr, placeholder);
 
       // Generate section PDFs and merge them
       for (const section of sectionTemplates) {
@@ -238,8 +123,8 @@ export class DocumentProcessor extends WorkerHost {
         const secBuffer = await this.storageService.getFileBuffer(
           secTemplate.objectKey,
         );
-        const compiledSecDocx = this.compileDocx(secBuffer, placeholder);
-        const compiledSecPdf = await this.convertDocxToPdf(compiledSecDocx);
+        const compiledSecDocx = this.renderService.compileDocx(secBuffer, placeholder);
+        const compiledSecPdf = await this.renderService.convertDocxToPdf(compiledSecDocx);
         pdfBuffersToMerge.push(compiledSecPdf);
 
         // Check if there are attachments placed after this section
@@ -300,7 +185,7 @@ export class DocumentProcessor extends WorkerHost {
 
       // 3. Merge all into Final PDF
       this.logger.log('Merging all section and attachment PDFs...');
-      const finalPdfBuffer = await this.mergePdfBuffers(pdfBuffersToMerge);
+      const finalPdfBuffer = await this.renderService.mergePdfBuffers(pdfBuffersToMerge);
 
       // 4. Upload Files to MinIO
       await this.setProgress(id, 80, 'SAVING');

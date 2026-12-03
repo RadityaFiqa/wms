@@ -21,6 +21,9 @@ exports.formatTanggalId = formatTanggalId;
 exports.formatBulanTahunId = formatBulanTahunId;
 exports.formatPeriodeId = formatPeriodeId;
 exports.suggestNextNomorSurat = suggestNextNomorSurat;
+exports.parseSdiNomorSurat = parseSdiNomorSurat;
+exports.suggestSdiNomorSurat = suggestSdiNomorSurat;
+exports.nextSdiNomorSurat = nextSdiNomorSurat;
 exports.allocateWorkerPayments = allocateWorkerPayments;
 exports.allocationDifference = allocationDifference;
 exports.canonicalTagihanKey = canonicalTagihanKey;
@@ -196,6 +199,63 @@ function suggestNextNomorSurat(last) {
     while (next.length < match[0].length)
         next = "0".concat(next);
     return last.slice(0, match.index) + next + last.slice(match.index + match[0].length);
+}
+/**
+ * Running sequence, month and year of an SDI number,
+ * e.g. "SDI- 28/16200/11/2026" -> { seq: 28, month: 11, year: 2026 }
+ */
+function parseSdiNomorSurat(value) {
+    if (!value || !/^\s*SDI\b/i.test(value))
+        return null;
+    var seq = value.match(/\d+/);
+    if (!seq)
+        return null;
+    var period = value.match(/\/\s*(\d{1,2})\s*\/\s*(\d{4})\s*$/);
+    return {
+        seq: Number(seq[0]),
+        month: period ? Number(period[1]) : null,
+        year: period ? Number(period[2]) : null,
+    };
+}
+/**
+ * Suggested SDI number for the given month. The running sequence restarts
+ * every month: highest sequence already used in that month + 1, otherwise 1,
+ * formatted like the most recent SDI number.
+ */
+function suggestSdiNomorSurat(recentNumbers, month, year) {
+    var best = null;
+    var latest = null;
+    for (var _i = 0, recentNumbers_1 = recentNumbers; _i < recentNumbers_1.length; _i++) {
+        var number = recentNumbers_1[_i];
+        var parsed = parseSdiNomorSurat(number);
+        if (!parsed)
+            continue;
+        if (latest === null)
+            latest = number;
+        if (parsed.month === month && parsed.year === year && (!best || parsed.seq > best.seq)) {
+            best = { number: number, seq: parsed.seq };
+        }
+    }
+    if (best)
+        return nextSdiNomorSurat(best.number, month, year);
+    if (!latest)
+        return "";
+    // New month: zero the sequence (keeping its width) so the next one is 1
+    var zeroed = latest.replace(/\d+/, function (digits) { return digits.replace(/\d/g, "0"); });
+    return nextSdiNomorSurat(zeroed, month, year);
+}
+/**
+ * Next SDI number after `last`: running sequence + 1 and the trailing
+ * "/MM/YYYY" moved to the given month, keeping the original spacing and
+ * zero padding ("SDI-28/16200/11/2026" -> "SDI-29/16200/12/2026").
+ */
+function nextSdiNomorSurat(last, month, year) {
+    var next = suggestNextNomorSurat(last);
+    if (!next)
+        return "";
+    return next.replace(/(\/\s*)(\d{1,2})(\s*\/\s*)(\d{4})(\s*)$/, function (_m, a, mm, b, _yyyy, c) {
+        return "".concat(a).concat(mm.length === 2 && month < 10 ? "0".concat(month) : String(month)).concat(b).concat(year).concat(c);
+    });
 }
 // ---------------------------------------------------------------------------
 // Tanda Terima payment allocation

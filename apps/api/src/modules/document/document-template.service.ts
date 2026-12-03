@@ -48,31 +48,36 @@ export class DocumentTemplateService {
         label: string;
         type: string;
         required: boolean;
+        columns?: Array<{ key: string; label: string }>;
       }> = [];
-      const processTags = (obj: any, prefix = '') => {
-        for (const key of Object.keys(obj)) {
-          const fullKey = prefix ? `${prefix}.${key}` : key;
-          const val = obj[key];
-          if (typeof val === 'object' && val !== null) {
-            placeholders.push({
-              key: fullKey,
-              label: this.formatLabel(key),
-              type: 'TABLE',
-              required: false,
-            });
-            processTags(val, fullKey);
-          } else {
-            placeholders.push({
-              key: fullKey,
-              label: this.formatLabel(key),
-              type: this.formatType(key),
-              required: true,
-            });
-          }
+      // getAllTags() maps every tag to an object: plain tags (and sections
+      // without inner tags) to {}, loops to their inner tags. A loop becomes
+      // one TABLE whose columns are its inner tags.
+      const topKeys = new Set(Object.keys(tags));
+      for (const key of Object.keys(tags)) {
+        const inner = tags[key] && typeof tags[key] === 'object' ? tags[key] : {};
+        // Inside a loop, tags that also exist outside it resolve from the outer scope
+        const innerKeys = Object.keys(inner).filter((col) => !topKeys.has(col));
+        if (innerKeys.length > 0) {
+          placeholders.push({
+            key,
+            label: this.formatLabel(key),
+            type: 'TABLE',
+            required: false,
+            columns: innerKeys.map((col) => ({
+              key: col,
+              label: this.formatLabel(col),
+            })),
+          });
+        } else {
+          placeholders.push({
+            key,
+            label: this.formatLabel(key),
+            type: this.formatType(key),
+            required: true,
+          });
         }
-      };
-
-      processTags(tags);
+      }
       return placeholders;
     } catch (e: any) {
       throw new BadRequestException(

@@ -2,7 +2,29 @@ import { useCallback } from "react";
 import useSWR, { mutate } from "swr";
 import { api } from "@/lib/axios";
 import { API_ROUTES } from "@/lib/api-routes";
-import type { InventoryListResponse } from "@bulog-wms/schema";
+import type { InventoryExportQueryInput, InventoryListResponse } from "@bulog-wms/schema";
+
+/** Saves a downloaded blob under the server-provided (or fallback) file name */
+function saveBlob(data: BlobPart, type: string, headerDisposition: string | undefined, fallback: string) {
+  const match = headerDisposition?.match(/filename="?([^";]+)"?/i);
+  const url = window.URL.createObjectURL(new Blob([data], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", match?.[1] || fallback);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+const exportQueryString = (filters: InventoryExportQueryInput) => {
+  const params = new URLSearchParams();
+  if (filters.search) params.set("search", filters.search);
+  if (filters.category) params.set("category", filters.category);
+  if (filters.gudang) params.set("gudang", filters.gudang);
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+};
 
 export function useInventory(query?: {
   search?: string;
@@ -10,9 +32,11 @@ export function useInventory(query?: {
   limit?: number;
   /** Commodity (BERAS) or program (SPHP) */
   category?: string;
+  /** Gudang (building) such as "GBB 01" */
+  gudang?: string;
 }) {
   const queryString = query
-    ? `?page=${query.page || 1}&limit=${query.limit || 10}&search=${encodeURIComponent(query.search || "")}&category=${encodeURIComponent(query.category || "")}`
+    ? `?page=${query.page || 1}&limit=${query.limit || 10}&search=${encodeURIComponent(query.search || "")}&category=${encodeURIComponent(query.category || "")}&gudang=${encodeURIComponent(query.gudang || "")}`
     : "";
 
   const { data, error, isLoading } = useSWR<InventoryListResponse>(
@@ -29,22 +53,25 @@ export function useInventory(query?: {
     );
   }, []);
 
-  const exportPdf = useCallback(async (searchString = "") => {
-    const res = await api.get(
-      `${API_ROUTES.inventory.list}/export/pdf?search=${searchString}`,
-      {
-        responseType: "blob",
-      },
+  /** Laporan Stok PDF (ringkasan + detail) for the current filters */
+  const exportPdf = useCallback(async (filters: InventoryExportQueryInput = {}) => {
+    const res = await api.get(`${API_ROUTES.inventory.exportPdf}${exportQueryString(filters)}`, {
+      responseType: "blob",
+    });
+    saveBlob(res.data, "application/pdf", res.headers["content-disposition"], "Laporan-Stok.pdf");
+  }, []);
+
+  /** Laporan Stok Excel (sheet Ringkasan + Detail) for the current filters */
+  const exportXlsx = useCallback(async (filters: InventoryExportQueryInput = {}) => {
+    const res = await api.get(`${API_ROUTES.inventory.exportXlsx}${exportQueryString(filters)}`, {
+      responseType: "blob",
+    });
+    saveBlob(
+      res.data,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      res.headers["content-disposition"],
+      "Laporan-Stok.xlsx",
     );
-    const blob = new Blob([res.data], { type: "application/pdf" });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `inventory-report-${Date.now()}.pdf`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
   }, []);
 
   return {
@@ -53,20 +80,24 @@ export function useInventory(query?: {
     isLoading,
     refresh,
     exportPdf,
+    exportXlsx,
   };
 }
 
-export function useInventoryDetail(productUuid?: string) {
+export function useInventoryDetail(productUuid?: string, gudang?: string) {
+  const detailUrl = productUuid
+    ? `${API_ROUTES.inventory.detail(productUuid)}${gudang ? `?gudang=${encodeURIComponent(gudang)}` : ""}`
+    : null;
   const { data, error, isLoading } = useSWR(
-    productUuid ? API_ROUTES.inventory.detail(productUuid) : null,
+    detailUrl,
     (url) => api.get(url).then((res) => res.data),
   );
 
   const refreshDetail = useCallback(() => {
-    if (productUuid) {
-      mutate(API_ROUTES.inventory.detail(productUuid));
+    if (detailUrl) {
+      mutate(detailUrl);
     }
-  }, [productUuid]);
+  }, [detailUrl]);
 
   return {
     detailData: data,

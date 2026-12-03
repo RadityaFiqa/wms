@@ -6,3 +6,5 @@ node_modules
 dist
 scratch
 *.tsbuildinfo
+# DOCX -> PDF conversion scratch space and reused LibreOffice preview profiles
+/temp-doc-gen

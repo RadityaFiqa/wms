@@ -7,7 +7,9 @@ import { StockFolderService } from './stock-folder.service';
 import { ReportsAnalyticsExportService } from './reports-analytics-export.service';
 import { BanpangRealizationService } from './banpang-realization.service';
 import { BanpangFolderService } from './banpang-folder.service';
+import { BanpangRealizationExportService } from './banpang-realization-export.service';
 import { StackMapService } from './stack-map.service';
+import { ReportsInternalService } from '@/modules/reports/reports-internal.service';
 
 @Module({
   controllers: [ReportsController, ReportsAnalyticsController],
@@ -18,7 +20,9 @@ import { StackMapService } from './stack-map.service';
     ReportsAnalyticsExportService,
     BanpangRealizationService,
     BanpangFolderService,
+    BanpangRealizationExportService,
     StackMapService,
+    ReportsInternalService,
   ],
   exports: [ReportsService],
 })

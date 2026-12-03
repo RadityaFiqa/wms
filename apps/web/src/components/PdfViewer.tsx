@@ -35,6 +35,10 @@ interface PdfViewerProps {
   targetPage?: number;
   onTargetPageChange?: (page: number) => void;
   signatureImageUrl?: string;
+  /** Keep showing the current pages (and scroll position) while a new url loads */
+  keepContentWhileLoading?: boolean;
+  /** Page thumbnail column; hide it in narrow panels */
+  showThumbnails?: boolean;
 }
 
 export default function PdfViewer({
@@ -48,6 +52,8 @@ export default function PdfViewer({
   targetPage = 1,
   onTargetPageChange,
   signatureImageUrl,
+  keepContentWhileLoading = false,
+  showThumbnails = true,
 }: PdfViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const canvasesRef = useRef<(HTMLCanvasElement | null)[]>([]);
@@ -67,10 +73,13 @@ export default function PdfViewer({
   >(null);
   const dragStartOffset = useRef({ x: 0, y: 0 });
 
+  const hasPdfRef = useRef(false);
+
   // Load PDF
   useEffect(() => {
     if (!url) return;
-    setLoading(true);
+    let cancelled = false;
+    if (!(keepContentWhileLoading && hasPdfRef.current)) setLoading(true);
 
     // Only send Auth token to internal API routes (not direct MinIO links)
     const token = useAuthStore.getState().token;
@@ -89,18 +98,23 @@ export default function PdfViewer({
 
     loadingTask.promise.then(
       (loadedPdf) => {
+        if (cancelled) return;
+        hasPdfRef.current = true;
         setPdf(loadedPdf);
         setTotalPages(loadedPdf.numPages);
         setLoading(false);
         if (onPageChange) onPageChange(1, loadedPdf.numPages);
       },
       (error) => {
+        // Superseded by a newer url (e.g. live preview); not a real failure
+        if (cancelled) return;
         console.error("Error loading PDF:", error);
         setLoading(false);
       },
     );
 
     return () => {
+      cancelled = true;
       loadingTask.destroy();
     };
   }, [url]);
@@ -316,7 +330,7 @@ export default function PdfViewer({
         onMouseLeave={handleMouseUp}
       >
         {/* Left Page Thumbnail Navigation */}
-        {!loading && pdf && (
+        {showThumbnails && !loading && pdf && (
           <div className="w-[140px] shrink-0 border-r border-slate-200 dark:border-slate-800 pr-3 overflow-y-auto space-y-3.5 flex flex-col">
             <label className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider block mb-1">
               Daftar Halaman

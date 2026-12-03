@@ -7,7 +7,6 @@ import {
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { OdooClient } from '../odoo/odoo-client';
 import { OdooSessionManager } from '../odoo/odoo-session.manager';
-import PDFDocument from 'pdfkit';
 import { getReconciledStockForQuants } from '@/core/utils/stock-reconciliation';
 import { getSecondaryQty } from '@/core/utils/uom';
 import {
@@ -16,6 +15,7 @@ import {
   isProductProgram,
   PRODUCT_PROGRAMS,
 } from '@/core/utils/product-category';
+import { getGudangName } from '@bulog-wms/schema';
 import type {
   InventoryCommoditySummary,
   InventoryListItem,
@@ -681,8 +681,12 @@ export class InventoryService {
       page?: number;
       limit?: number;
       category?: string;
+      /** Gudang (building) such as "GBB 01" */
+      gudang?: string;
     },
   ) {
+    // Every quant/location condition below is scoped to the chosen gudang
+    const locationWhere = this.locationWhere(warehouseId, query.gudang);
     const page = Number(query.page) || 1;
     const limit = Number(query.limit) || 10;
     const skip = (page - 1) * limit;
@@ -690,9 +694,7 @@ export class InventoryService {
     const where: any = {
       quants: {
         some: {
-          location: {
-            warehouseId,
-          },
+          location: locationWhere,
           quantity: {
             gt: 0,
           },
@@ -735,9 +737,7 @@ export class InventoryService {
         include: {
           quants: {
             where: {
-              location: {
-                warehouseId,
-              },
+              location: locationWhere,
               quantity: {
                 gt: 0,
               },
@@ -794,18 +794,18 @@ export class InventoryService {
     const activeProducts = await this.prisma.quant.groupBy({
       by: ['inventoryId'],
       where: {
-        location: { warehouseId },
+        location: locationWhere,
         quantity: { gt: 0 },
       },
     });
 
-    const [summaryLocations, quantAggregates, stockQuants] = await Promise.all([
+    const [summaryLocations, quantAggregates, stockQuants, gudangs] = await Promise.all([
       this.prisma.location.count({
-        where: { warehouseId },
+        where: locationWhere,
       }),
       this.prisma.quant.aggregate({
         where: {
-          location: { warehouseId },
+          location: locationWhere,
         },
         _sum: {
           quantity: true,
@@ -815,7 +815,7 @@ export class InventoryService {
       }),
       // Mixed UoMs can't be summed, so the stock is also totalled per secondary unit
       this.prisma.quant.findMany({
-        where: { location: { warehouseId }, quantity: { gt: 0 } },
+        where: { location: locationWhere, quantity: { gt: 0 } },
         select: {
           inventoryId: true,
           locationId: true,
@@ -825,6 +825,8 @@ export class InventoryService {
           inventory: { select: { name: true, uom: true } },
         },
       }),
+      // Gudang options always cover the whole warehouse
+      this.listGudangs(warehouseId),
     ]);
 
     const secondaryByUnit = new Map<SecondaryUnit, number>();
@@ -907,6 +909,7 @@ export class InventoryService {
         .map((unit) => ({ unit, quantity: secondaryByUnit.get(unit)! })),
       commodities,
       programs: PRODUCT_PROGRAMS.filter((p) => programs.has(p)),
+      gudangs,
     };
 
     return {
@@ -924,15 +927,13 @@ export class InventoryService {
   /**
    * Get detailed product inventory, grouped by locations and showing quants.
    */
-  async findDetail(warehouseId: number, inventoryUuid: string) {
+  async findDetail(warehouseId: number, inventoryUuid: string, gudang?: string) {
     const inventory = await this.prisma.inventory.findUnique({
       where: { uuid: inventoryUuid },
       include: {
         quants: {
           where: {
-            location: {
-              warehouseId,
-            },
+            location: this.locationWhere(warehouseId, gudang),
             quantity: {
               gt: 0,
             },
@@ -999,377 +1000,23 @@ export class InventoryService {
     };
   }
 
-  /**
-   * Generates a print-ready PDF containing WMS stock status.
-   */
-  async generatePdfReport(
-    warehouseId: number,
-    query: { search?: string },
-  ): Promise<Buffer> {
-    const warehouse = await this.prisma.warehouse.findUnique({
-      where: { id: warehouseId },
+  /** Locations of the warehouse, limited to one gudang ("GBB 01/...") when given */
+  locationWhere(warehouseId: number, gudang?: string) {
+    const name = gudang?.trim();
+    return name
+      ? { warehouseId, displayName: { startsWith: `${name}/` } }
+      : { warehouseId };
+  }
+
+  /** Gudang with stock in the warehouse, e.g. ["GBB 01", "GBB 02", "GKP"] */
+  async listGudangs(warehouseId: number): Promise<string[]> {
+    const locations = await this.prisma.location.findMany({
+      where: { warehouseId, quants: { some: { quantity: { gt: 0 } } } },
+      select: { displayName: true },
     });
-    const warehouseName = warehouse ? warehouse.name : 'Gudang WMS';
-
-    const where: any = {
-      quants: {
-        some: {
-          location: { warehouseId },
-          quantity: { gt: 0 },
-        },
-      },
-    };
-
-    if (query.search) {
-      where.OR = [
-        { name: { contains: query.search, mode: 'insensitive' } },
-        { sku: { contains: query.search, mode: 'insensitive' } },
-      ];
-    }
-
-    const data = await this.prisma.inventory.findMany({
-      where,
-      orderBy: { name: 'asc' },
-      include: {
-        quants: {
-          where: {
-            location: {
-              warehouseId,
-            },
-            quantity: {
-              gt: 0,
-            },
-          },
-          include: {
-            location: true,
-          },
-        },
-      },
-    });
-
-    let totalItems = 0;
-    for (const inv of data) {
-      totalItems += inv.quants?.length || 0;
-    }
-
-    return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ margin: 15, size: 'A4' });
-      const buffers: Buffer[] = [];
-
-      doc.on('data', (chunk) => buffers.push(chunk));
-      doc.on('end', () => resolve(Buffer.concat(buffers)));
-      doc.on('error', (err) => reject(err));
-
-      // Global Header drawing function
-      const drawPageHeader = (pageDoc: any, isFirstPage = false) => {
-        let y = 15;
-        if (isFirstPage) {
-          pageDoc
-            .fillColor('#1e293b')
-            .fontSize(10)
-            .font('Helvetica-Bold')
-            .text('LAPORAN INVENTORY', 15, y, { align: 'center', width: 565 });
-          pageDoc
-            .fontSize(6.8)
-            .font('Helvetica')
-            .fillColor('#64748b')
-            .text(
-              `Cetak: ${new Date().toLocaleString('id-ID')}  |  Warehouse: ${warehouseName}`,
-              15,
-              y + 14,
-              { align: 'center', width: 565 },
-            );
-          y = 48;
-        }
-
-        // Global columns headers
-        pageDoc.fillColor('#475569').fontSize(6.5).font('Helvetica-Bold');
-        pageDoc.text('Produk (Nama)', 20, y, { width: 140, ellipsis: true });
-        pageDoc.text('Lokasi', 165, y, { width: 80, ellipsis: true });
-        pageDoc.text('Lot / Batch', 250, y, { width: 105, ellipsis: true });
-        pageDoc.text('Qty', 360, y, { width: 50, align: 'right' });
-        pageDoc.text('UOM', 415, y, { width: 75, ellipsis: true });
-        pageDoc.text('Sekunder Qty', 495, y, { width: 70, align: 'right' });
-        pageDoc.font('Helvetica');
-
-        pageDoc
-          .moveTo(15, y + 8)
-          .lineTo(580, y + 8)
-          .lineWidth(0.4)
-          .stroke('#475569');
-        return y + 12;
-      };
-
-      let currentY = drawPageHeader(doc, true);
-      doc.y = currentY;
-
-      if (data.length === 0) {
-        doc
-          .fillColor('#94a3b8')
-          .fontSize(7.5)
-          .text(
-            'Tidak ada data persediaan barang dengan stok aktif.',
-            15,
-            doc.y + 10,
-            { align: 'center' },
-          );
-      } else {
-        for (const inv of data) {
-          const quants = inv.quants || [];
-
-          // Group by location
-          const locationsMap = new Map<
-            number,
-            { name: string; quants: any[] }
-          >();
-          for (const q of quants) {
-            const loc = q.location;
-            if (!locationsMap.has(loc.id)) {
-              locationsMap.set(loc.id, { name: loc.displayName, quants: [] });
-            }
-            locationsMap.get(loc.id)!.quants.push(q);
-          }
-
-          // Sort locations hierarchically and alphabetically by name (splitting by '/' and sorting before and after)
-          const sortedLocations = Array.from(locationsMap.values()).sort(
-            (a, b) => {
-              const partsA = (a.name || '').split('/').map((p) => p.trim());
-              const partsB = (b.name || '').split('/').map((p) => p.trim());
-              const maxLen = Math.max(partsA.length, partsB.length);
-              for (let i = 0; i < maxLen; i++) {
-                if (partsA[i] === undefined) return -1;
-                if (partsB[i] === undefined) return 1;
-                const cmp = partsA[i].localeCompare(partsB[i], 'id', {
-                  numeric: true,
-                  sensitivity: 'base',
-                });
-                if (cmp !== 0) return cmp;
-              }
-              return 0;
-            },
-          );
-
-          // Also sort lots inside each location alphabetically
-          for (const locData of sortedLocations) {
-            locData.quants.sort((a, b) => {
-              const nameA = a.lotName || '';
-              const nameB = b.lotName || '';
-              return nameA.localeCompare(nameB, 'id', {
-                numeric: true,
-                sensitivity: 'base',
-              });
-            });
-          }
-
-          let productQtyTotal = 0;
-          let productSecQtyTotal = 0;
-
-          // Pre-calculate totals for Product Summary
-          for (const locData of sortedLocations) {
-            for (const q of locData.quants) {
-              productQtyTotal += q.quantity;
-              productSecQtyTotal += q.secondaryUnitQty || 0;
-            }
-          }
-
-          // Render Product Summary Row at the TOP of the product block
-          const prodTotalHeight = 16;
-          if (currentY + prodTotalHeight > 815) {
-            doc.addPage();
-            currentY = drawPageHeader(doc);
-          }
-
-          // Draw thicker line above product summary
-          doc
-            .moveTo(15, currentY)
-            .lineTo(580, currentY)
-            .lineWidth(0.4)
-            .stroke('#475569');
-
-          doc.fillColor('#1e293b').fontSize(6.8).font('Helvetica-Bold');
-          doc.text(`${inv.name}`, 20, currentY + 4, {
-            width: 335,
-            ellipsis: true,
-          });
-          doc.text(productQtyTotal.toLocaleString('id-ID'), 360, currentY + 4, {
-            width: 50,
-            align: 'right',
-          });
-          doc.text(inv.uom || 'Unit', 415, currentY + 4, {
-            width: 75,
-            ellipsis: true,
-          });
-          const prodSecQtyText =
-            productSecQtyTotal > 0
-              ? productSecQtyTotal.toLocaleString('id-ID')
-              : '-';
-          doc.text(prodSecQtyText, 495, currentY + 4, {
-            width: 70,
-            align: 'right',
-          });
-          doc.font('Helvetica');
-
-          // Draw thicker line below product summary
-          doc
-            .moveTo(15, currentY + prodTotalHeight - 0.5)
-            .lineTo(580, currentY + prodTotalHeight - 0.5)
-            .lineWidth(0.4)
-            .stroke('#475569');
-          currentY += prodTotalHeight;
-
-          // Add margin/gap after product summary border before starting location blocks
-          currentY += 4;
-
-          let isFirstLoc = true;
-
-          for (const locData of sortedLocations) {
-            let locQtyTotal = 0;
-            let locSecQtyTotal = 0;
-
-            for (const q of locData.quants) {
-              locQtyTotal += q.quantity;
-              locSecQtyTotal += q.secondaryUnitQty || 0;
-            }
-
-            // Render Location Summary Row at the TOP of the location block
-            const locSubtotalHeight = 13;
-            if (currentY + locSubtotalHeight > 815) {
-              doc.addPage();
-              currentY = drawPageHeader(doc);
-            }
-
-            // Draw line above location subtotal
-            doc
-              .moveTo(165, currentY)
-              .lineTo(580, currentY)
-              .lineWidth(0.2)
-              .stroke('#94a3b8');
-
-            doc.fillColor('#475569').fontSize(6.5).font('Helvetica-Bold');
-            doc.text(`${locData.name}`, 165, currentY + 3, {
-              width: 190,
-              ellipsis: true,
-            });
-            doc.text(locQtyTotal.toLocaleString('id-ID'), 360, currentY + 3, {
-              width: 50,
-              align: 'right',
-            });
-            doc.text(inv.uom || 'Unit', 415, currentY + 3, {
-              width: 75,
-              ellipsis: true,
-            });
-            const locSecQtyText =
-              locSecQtyTotal > 0 ? locSecQtyTotal.toLocaleString('id-ID') : '-';
-            doc.text(locSecQtyText, 495, currentY + 3, {
-              width: 70,
-              align: 'right',
-            });
-            doc.font('Helvetica');
-
-            // Draw line below location subtotal
-            doc
-              .moveTo(165, currentY + locSubtotalHeight - 0.5)
-              .lineTo(580, currentY + locSubtotalHeight - 0.5)
-              .lineWidth(0.2)
-              .stroke('#94a3b8');
-            currentY += locSubtotalHeight;
-
-            // Add margin/gap after location summary border before rendering its lots
-            currentY += 3;
-
-            // Render each lot inside this location
-            for (const q of locData.quants) {
-              doc.font('Helvetica').fontSize(5.8);
-
-              const lotName = q.lotName || '-';
-              const lotHeight = doc.heightOfString(lotName, { width: 105 });
-              const rowHeight = lotHeight + 1.2;
-
-              // Check overflow
-              if (currentY + rowHeight > 815) {
-                doc.addPage();
-                currentY = drawPageHeader(doc);
-
-                // Reprint on new page for context
-                const pageLocationText = `(Cont.) ${locData.name}`;
-
-                const secQtyText =
-                  q.secondaryUnitQty > 0
-                    ? q.secondaryUnitQty.toLocaleString('id-ID')
-                    : '-';
-
-                doc.fillColor('#475569').fontSize(5.8);
-                doc.text(pageLocationText, 165, currentY, {
-                  width: 80,
-                  ellipsis: true,
-                });
-
-                doc.fillColor('#334155');
-                doc.text(lotName, 250, currentY, {
-                  width: 105,
-                  ellipsis: true,
-                });
-                doc.text(q.quantity.toLocaleString('id-ID'), 360, currentY, {
-                  width: 50,
-                  align: 'right',
-                });
-                doc.text(inv.uom || 'Unit', 415, currentY, {
-                  width: 75,
-                  ellipsis: true,
-                });
-                doc.text(secQtyText, 495, currentY, {
-                  width: 70,
-                  align: 'right',
-                });
-
-                doc
-                  .moveTo(15, currentY + rowHeight - 0.5)
-                  .lineTo(580, currentY + rowHeight - 0.5)
-                  .lineWidth(0.08)
-                  .stroke('#e2e8f0');
-                currentY += rowHeight;
-              } else {
-                const secQtyText =
-                  q.secondaryUnitQty > 0
-                    ? q.secondaryUnitQty.toLocaleString('id-ID')
-                    : '-';
-
-                doc.fillColor('#334155').fontSize(5.8);
-                doc.text(lotName, 250, currentY, {
-                  width: 105,
-                  ellipsis: true,
-                });
-                doc.text(q.quantity.toLocaleString('id-ID'), 360, currentY, {
-                  width: 50,
-                  align: 'right',
-                });
-                doc.text(inv.uom || 'Unit', 415, currentY, {
-                  width: 75,
-                  ellipsis: true,
-                });
-                doc.text(secQtyText, 495, currentY, {
-                  width: 70,
-                  align: 'right',
-                });
-
-                doc
-                  .moveTo(15, currentY + rowHeight - 0.5)
-                  .lineTo(580, currentY + rowHeight - 0.5)
-                  .lineWidth(0.08)
-                  .stroke('#e2e8f0');
-                currentY += rowHeight;
-              }
-            }
-            isFirstLoc = false;
-          }
-
-          // Add a spacing gap between products
-          currentY += 6;
-        }
-      }
-
-      doc.end();
-    });
+    return [...new Set(locations.map((l) => getGudangName(l.displayName)))].sort((a, b) =>
+      a.localeCompare(b, 'id', { numeric: true }),
+    );
   }
 
   /**

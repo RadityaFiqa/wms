@@ -9,7 +9,10 @@ import {
   UseGuards,
   UseInterceptors,
   Req,
+  Res,
+  HttpCode,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { DocumentGenerationService } from './document-generation.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WarehouseGuard } from '../../core/warehouse-context/warehouse.guard';
@@ -17,8 +20,14 @@ import { PoliciesGuard } from '../casl/policies.guard';
 import { CheckPolicies } from '../casl/policies.decorator';
 import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';
 import { AuditLogAction } from '../audit-log/audit-log.decorator';
-import { GenerateDocumentSchema } from '@bulog-wms/schema';
-import type { GenerateDocumentInput } from '@bulog-wms/schema';
+import {
+  GenerateDocumentSchema,
+  PreviewDocumentSchema,
+} from '@bulog-wms/schema';
+import type {
+  GenerateDocumentInput,
+  PreviewDocumentInput,
+} from '@bulog-wms/schema';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe';
 
 @Controller('document')
@@ -37,6 +46,31 @@ export class DocumentGenerationController {
   ) {
     const userId = req.user.id;
     return this.service.generate(body, userId);
+  }
+
+  /** Live preview PDF of the form being filled; not stored or audited */
+  @Post('preview')
+  @HttpCode(200)
+  @CheckPolicies((ability) => ability.can('create', 'DocumentGenerated'))
+  async preview(
+    @Body(new ZodValidationPipe(PreviewDocumentSchema))
+    body: PreviewDocumentInput,
+    @Res() res: Response,
+  ) {
+    const pdf = await this.service.preview(body);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Length': pdf.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(pdf);
+  }
+
+  /** Suggested SDI number: last generated in this warehouse + 1 */
+  @Get('next-number')
+  @CheckPolicies((ability) => ability.can('create', 'DocumentGenerated'))
+  async nextNumber() {
+    return this.service.nextDocumentNumber();
   }
 
   @Get('generated')

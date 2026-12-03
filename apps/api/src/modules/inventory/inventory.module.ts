@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { InventoryController } from './inventory.controller';
 import { InventoryService } from './inventory.service';
+import { InventoryReportService } from '@/modules/inventory/inventory-report.service';
 import { ReconciliationController } from './reconciliation.controller';
 import { ReconciliationService } from './reconciliation.service';
 import { StockOpnameController } from './stock-opname.controller';
@@ -14,7 +15,12 @@ import { OdooModule } from '../odoo/odoo.module';
     ReconciliationController,
     StockOpnameController,
   ],
-  providers: [InventoryService, ReconciliationService, StockOpnameService],
+  providers: [
+    InventoryService,
+    InventoryReportService,
+    ReconciliationService,
+    StockOpnameService,
+  ],
   exports: [InventoryService, ReconciliationService, StockOpnameService],
 })
 export class InventoryModule {}

@@ -296,21 +296,35 @@ export function filterInboundProducts(
 
 // ----- Banpang realization: outgoing documents of Badan Pangan Nasional (not cancel or draft) -----
 
-export const BanpangRealizationQuerySchema = z
-  .object({
-    /**
-     * Range on the document date, in the warehouse timezone: the done date, or the
-     * scheduled date for documents not done yet
-     */
-    startDate: DateString,
-    endDate: DateString,
-  })
-  .refine((q) => q.startDate <= q.endDate, {
-    message: "Tanggal mulai tidak boleh setelah tanggal akhir",
-    path: ["startDate"],
-  });
+const BanpangRealizationRange = z.object({
+  /**
+   * Range on the document date, in the warehouse timezone: the done date, or the
+   * scheduled date for documents not done yet
+   */
+  startDate: DateString,
+  endDate: DateString,
+});
+const validBanpangRange = (q: { startDate: string; endDate: string }) =>
+  q.startDate <= q.endDate;
+const invalidBanpangRange = {
+  message: "Tanggal mulai tidak boleh setelah tanggal akhir",
+  path: ["startDate"],
+};
+
+export const BanpangRealizationQuerySchema = BanpangRealizationRange.refine(
+  validBanpangRange,
+  invalidBanpangRange,
+);
 export type BanpangRealizationQueryInput = z.infer<
   typeof BanpangRealizationQuerySchema
+>;
+
+/** Same range plus the search of the page (folder, kecamatan, SO or document number) */
+export const BanpangRealizationExportQuerySchema = BanpangRealizationRange.extend(
+  { search: z.string().trim().max(200).optional() },
+).refine(validBanpangRange, invalidBanpangRange);
+export type BanpangRealizationExportQueryInput = z.infer<
+  typeof BanpangRealizationExportQuerySchema
 >;
 
 /**
@@ -390,6 +404,34 @@ export interface BanpangRealizationResponse {
   };
   /** Folders in their order (also when empty in the range), then the ungrouped rows */
   groups: BanpangGroup[];
+}
+
+const banpangRowMatches = (row: BanpangRow, q: string) =>
+  containsText(row.destination, q) ||
+  containsText(row.soNumber, q) ||
+  row.documents.some((doc) => containsText(doc.documentNumber, q));
+
+/**
+ * Keeps the rows that match the search (kecamatan, SO or document number); a matching
+ * folder name keeps the whole folder. Without a search, empty folders stay so they
+ * remain drop targets. Shared by the realization list and its export.
+ */
+export function filterBanpangGroups(
+  groups: BanpangGroup[],
+  search: string | undefined,
+): BanpangGroup[] {
+  const q = (search ?? "").trim().toLowerCase();
+  if (!q) return groups;
+  return groups
+    .map((g) => {
+      if (g.folder && containsText(g.folder.name, q)) return g;
+      return { ...g, rows: g.rows.filter((r) => banpangRowMatches(r, q)) };
+    })
+    .filter(
+      (g) =>
+        g.rows.length > 0 ||
+        (g.folder && containsText(g.folder.name, q)),
+    );
 }
 
 export const BanpangFolderNameSchema = z.object({ name: FolderName });

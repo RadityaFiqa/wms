@@ -194,6 +194,62 @@ export function suggestNextNomorSurat(last?: string | null): string {
   return last.slice(0, match.index) + next + last.slice(match.index + match[0].length);
 }
 
+/**
+ * Running sequence, month and year of an SDI number,
+ * e.g. "SDI- 28/16200/11/2026" -> { seq: 28, month: 11, year: 2026 }
+ */
+export function parseSdiNomorSurat(
+  value?: string | null,
+): { seq: number; month: number | null; year: number | null } | null {
+  if (!value || !/^\s*SDI\b/i.test(value)) return null;
+  const seq = value.match(/\d+/);
+  if (!seq) return null;
+  const period = value.match(/\/\s*(\d{1,2})\s*\/\s*(\d{4})\s*$/);
+  return {
+    seq: Number(seq[0]),
+    month: period ? Number(period[1]) : null,
+    year: period ? Number(period[2]) : null,
+  };
+}
+
+/**
+ * Suggested SDI number for the given month. The running sequence restarts
+ * every month: highest sequence already used in that month + 1, otherwise 1,
+ * formatted like the most recent SDI number.
+ */
+export function suggestSdiNomorSurat(recentNumbers: string[], month: number, year: number): string {
+  let best: { number: string; seq: number } | null = null;
+  let latest: string | null = null;
+  for (const number of recentNumbers) {
+    const parsed = parseSdiNomorSurat(number);
+    if (!parsed) continue;
+    if (latest === null) latest = number;
+    if (parsed.month === month && parsed.year === year && (!best || parsed.seq > best.seq)) {
+      best = { number, seq: parsed.seq };
+    }
+  }
+  if (best) return nextSdiNomorSurat(best.number, month, year);
+  if (!latest) return "";
+  // New month: zero the sequence (keeping its width) so the next one is 1
+  const zeroed = latest.replace(/\d+/, (digits) => digits.replace(/\d/g, "0"));
+  return nextSdiNomorSurat(zeroed, month, year);
+}
+
+/**
+ * Next SDI number after `last`: running sequence + 1 and the trailing
+ * "/MM/YYYY" moved to the given month, keeping the original spacing and
+ * zero padding ("SDI-28/16200/11/2026" -> "SDI-29/16200/12/2026").
+ */
+export function nextSdiNomorSurat(last: string | null | undefined, month: number, year: number): string {
+  const next = suggestNextNomorSurat(last);
+  if (!next) return "";
+  return next.replace(
+    /(\/\s*)(\d{1,2})(\s*\/\s*)(\d{4})(\s*)$/,
+    (_m, a: string, mm: string, b: string, _yyyy: string, c: string) =>
+      `${a}${mm.length === 2 && month < 10 ? `0${month}` : String(month)}${b}${year}${c}`,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Tanda Terima payment allocation
 // ---------------------------------------------------------------------------
