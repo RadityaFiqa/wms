@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { CopyableText } from "@/components/CopyableText";
 import { useForm, useFieldArray, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CreateGateVerificationSchema } from "@bulog-wms/schema";
@@ -725,7 +726,8 @@ export default function GateOperationDetailPage() {
                 </button>
               </div>
               <span className="text-slate-500 text-xs font-mono">
-                | Driver: {gateOperation.driverName}
+                | Driver:{" "}
+                <CopyableText value={gateOperation.driverName} label="Nama driver" />
               </span>
             </div>
           </div>
@@ -833,9 +835,11 @@ export default function GateOperationDetailPage() {
                 <span className="font-bold text-slate-400 uppercase tracking-wider block">
                   Plat Nomor
                 </span>
-                <span className="text-sm font-mono font-bold text-slate-900 mt-1 bg-slate-50 px-2 py-0.5 border border-slate-200 rounded-md inline-block">
-                  {gateOperation.licensePlate}
-                </span>
+                <CopyableText
+                  value={gateOperation.licensePlate}
+                  label="Plat nomor"
+                  className="text-sm font-mono font-bold text-slate-900 mt-1 bg-slate-50 px-2 py-0.5 border border-slate-200 rounded-md inline-block"
+                />
               </div>
             </div>
 
@@ -846,7 +850,7 @@ export default function GateOperationDetailPage() {
                 </span>
                 <span className="text-sm font-bold text-slate-850 mt-1 block flex items-center">
                   <User className="h-4 w-4 mr-1.5 text-slate-400 font-semibold" />
-                  {gateOperation.driverName}
+                  <CopyableText value={gateOperation.driverName} label="Nama driver" />
                 </span>
               </div>
               <div>

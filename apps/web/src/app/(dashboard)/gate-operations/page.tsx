@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { CopyableText } from "@/components/CopyableText";
 import { useGateOperations } from "@/hooks/useGate";
 import { useAuthStore } from "@/store/auth";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -386,13 +387,19 @@ function GateOperationRow({
         <td className="px-6 py-4">
           <div className="font-semibold text-slate-800 flex items-center gap-1.5">
             <User className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className="truncate max-w-[140px]">{item.driverName || "-"}</span>
+            <CopyableText
+              value={item.driverName}
+              label="Nama driver"
+              className="truncate max-w-[140px]"
+            />
           </div>
         </td>
         <td className="px-6 py-4">
-          <span className="font-mono font-bold text-xs bg-slate-50 border border-slate-200 px-2 py-0.5 rounded text-slate-800">
-            {item.licensePlate || "-"}
-          </span>
+          <CopyableText
+            value={item.licensePlate}
+            label="Plat nomor"
+            className="font-mono font-bold text-xs bg-slate-50 border border-slate-200 px-2 py-0.5 rounded text-slate-800"
+          />
         </td>
         <td className="px-6 py-4">{getCardTypeBadge(item.cardType)}</td>
         <td className="px-6 py-4">{getStatusBadge(item.status)}</td>
