@@ -1,11 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useInternalTransfers, useReports } from "@/hooks/useReports";
 import InternalTransferTable, { type InternalKindFilter } from "@/components/reports/InternalTransferTable";
 import { useAuthStore } from "@/store/auth";
 import { ProductSearchSelect } from "@/components/ProductSearchSelect";
-import { formatSecondaryQty } from "@/lib/quantity";
+import {
+  formatQuantity,
+  formatSecondaryQty,
+  getSecondaryQty,
+  getSecondaryUnit,
+} from "@/lib/quantity";
 import { toast } from "sonner";
 import {
   BarChart3,
@@ -13,6 +18,8 @@ import {
   FileText,
   Filter,
   ChevronRight,
+  ChevronsUpDown,
+  CalendarDays,
   TrendingDown,
   TrendingUp,
   MapPin,
@@ -21,6 +28,86 @@ import {
   Layers,
 } from "lucide-react";
 import Link from "next/link";
+
+type TotalField = "incoming" | "outgoing";
+// Keyed by secondary unit (Kg / Lembar / Liter / ...), values already converted to that unit
+type UnitTotals = Record<string, Record<TotalField, number>>;
+
+interface DateGroup {
+  key: string;
+  label: string;
+  rows: any[];
+  totals: UnitTotals;
+  incomingProductCount: number;
+  outgoingProductCount: number;
+}
+
+const toDateKey = (value: string | Date) => {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+// Keeps the API order of the days; sums masuk/keluar per secondary unit (Kg, Lembar, Liter...).
+function groupReportByDate(rows: any[]): DateGroup[] {
+  const groups = new Map<string, DateGroup>();
+  for (const row of rows) {
+    const key = toDateKey(row.date);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        label: new Date(row.date).toLocaleDateString("id-ID", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }),
+        rows: [],
+        totals: {},
+        incomingProductCount: 0,
+        outgoingProductCount: 0,
+      };
+      groups.set(key, group);
+    }
+    group.rows.push(row);
+    if (row.incoming > 0) group.incomingProductCount += 1;
+    if (row.outgoing > 0) group.outgoingProductCount += 1;
+    const uom = row.product?.uom;
+    const t = (group.totals[getSecondaryUnit(uom)] ??= { incoming: 0, outgoing: 0 });
+    t.incoming += getSecondaryQty(row.incoming || 0, uom);
+    t.outgoing += getSecondaryQty(row.outgoing || 0, uom);
+  }
+  return Array.from(groups.values());
+}
+
+/** One line per secondary unit (Kg / Lembar / Liter), e.g. "-1.250 Kg" */
+function UnitLines({
+  totals,
+  pick,
+  sign = "",
+}: {
+  totals: UnitTotals;
+  pick: (t: Record<TotalField, number>) => number;
+  sign?: string;
+}) {
+  return (
+    <div className="flex flex-col items-end gap-0.5">
+      {Object.entries(totals).map(([unit, t]) => {
+        const value = pick(t);
+        const prefix = value > 0 ? sign : "";
+        return (
+          <div key={unit} className={value === 0 ? "text-slate-400 font-semibold" : undefined}>
+            {prefix}
+            {formatQuantity(value)} <span className="text-[11px] font-semibold opacity-70">{unit}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Muted placeholder for a product row that had no movement */
+const EmptyQty = () => <span className="text-slate-300 dark:text-slate-600 font-semibold">—</span>;
 
 export default function ReportsPage() {
   const { activeWarehouse } = useAuthStore();
@@ -43,13 +130,18 @@ export default function ReportsPage() {
 
   const [productId, setProductId] = useState("");
   const [category, setCategory] = useState("");
-  const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
-  
-  const toggleRow = (idx: number) => {
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
+
+  const toggleRow = (key: string) => {
     setExpandedRows((prev) => ({
       ...prev,
-      [idx]: !prev[idx],
+      [key]: !prev[key],
     }));
+  };
+
+  const toggleDate = (key: string) => {
+    setExpandedDates((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   // Product filter is handled server-side by ProductSearchSelect
@@ -60,6 +152,17 @@ export default function ReportsPage() {
     productId,
     category,
   });
+
+  // Group rows per day, with a per-UoM summary (stok awal, masuk, keluar, stok akhir)
+  const dateGroups = useMemo(() => groupReportByDate(reportData), [reportData]);
+  const allDatesExpanded =
+    dateGroups.length > 0 && dateGroups.every((g) => expandedDates[g.key]);
+  const toggleAllDates = () => {
+    const next = !allDatesExpanded;
+    setExpandedDates(
+      Object.fromEntries(dateGroups.map((g) => [g.key, next])),
+    );
+  };
 
   // Tab Internal: stock moved inside the warehouse (Odoo internal transfers)
   const [tab, setTab] = useState<"mutasi" | "internal">("mutasi");
@@ -229,6 +332,21 @@ export default function ReportsPage() {
       ) : (
       /* Report Table */
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        {!isLoading && dateGroups.length > 0 && (
+          <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+            <span className="text-xs font-semibold text-slate-500">
+              {dateGroups.length} hari · {reportData.length} baris produk
+            </span>
+            <button
+              type="button"
+              onClick={toggleAllDates}
+              className="flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-500 cursor-pointer"
+            >
+              <ChevronsUpDown className="h-3.5 w-3.5" />
+              {allDatesExpanded ? "Tutup semua tanggal" : "Buka semua tanggal"}
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse table-layout-fixed">
             <thead className="bg-slate-50 dark:bg-slate-850/80 border-b border-slate-200 dark:border-slate-800">
@@ -246,22 +364,22 @@ export default function ReportsPage() {
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
                     <td className="px-6 py-4">
-                      <div className="h-4 bg-slate-250 dark:bg-slate-800 rounded w-16"></div>
+                      <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-16"></div>
                     </td>
                     <td className="px-6 py-4">
-                      <div className="h-4 bg-slate-250 dark:bg-slate-800 rounded w-48"></div>
+                      <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-48"></div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <div className="h-4 bg-slate-250 dark:bg-slate-800 rounded w-12 ml-auto"></div>
+                      <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-12 ml-auto"></div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <div className="h-4 bg-slate-250 dark:bg-slate-800 rounded w-12 ml-auto"></div>
+                      <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-12 ml-auto"></div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <div className="h-4 bg-slate-250 dark:bg-slate-800 rounded w-12 ml-auto"></div>
+                      <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-12 ml-auto"></div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <div className="h-4 bg-slate-250 dark:bg-slate-800 rounded w-12 ml-auto"></div>
+                      <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-12 ml-auto"></div>
                     </td>
                   </tr>
                 ))
@@ -276,33 +394,92 @@ export default function ReportsPage() {
                   </td>
                 </tr>
               ) : (
-                reportData.map((row: any, idx: number) => {
+                dateGroups.map((group) => {
+                  const isDateExpanded = !!expandedDates[group.key];
+                  return (
+                    <React.Fragment key={group.key}>
+                      <tr
+                        onClick={() => toggleDate(group.key)}
+                        className={`border-b border-slate-200 dark:border-slate-800 cursor-pointer transition ${
+                          isDateExpanded
+                            ? "bg-blue-50/60 dark:bg-blue-950/20"
+                            : "bg-slate-50/80 dark:bg-slate-800/40 hover:bg-slate-100/80 dark:hover:bg-slate-800/70"
+                        }`}
+                      >
+                        <td
+                          colSpan={2}
+                          className={`px-6 py-5 border-l-4 ${
+                            isDateExpanded ? "border-blue-500" : "border-transparent"
+                          }`}
+                        >
+                          <div className="flex items-center gap-4">
+                            <ChevronRight
+                              className={`h-4 w-4 transition-transform duration-200 shrink-0 text-slate-400 ${
+                                isDateExpanded ? "rotate-90 text-blue-500" : ""
+                              }`}
+                            />
+                            {/* Calendar-style day badge */}
+                            <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900">
+                              <span className="text-[9px] font-bold uppercase leading-none text-blue-600 dark:text-blue-400">
+                                {new Date(group.rows[0].date).toLocaleDateString("id-ID", { month: "short" })}
+                              </span>
+                              <span className="text-lg font-extrabold leading-tight text-slate-800 dark:text-slate-100">
+                                {new Date(group.rows[0].date).getDate()}
+                              </span>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <div className="font-extrabold text-slate-800 dark:text-slate-100">
+                                {group.label}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                                <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-slate-600 dark:bg-slate-700/60 dark:text-slate-300">
+                                  {group.rows.length} produk
+                                </span>
+                                {group.incomingProductCount > 0 && (
+                                  <span className="rounded-full bg-emerald-100/80 px-2 py-0.5 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
+                                    {group.incomingProductCount} produk masuk
+                                  </span>
+                                )}
+                                {group.outgoingProductCount > 0 && (
+                                  <span className="rounded-full bg-red-100/80 px-2 py-0.5 text-red-700 dark:bg-red-950/40 dark:text-red-400">
+                                    {group.outgoingProductCount} produk keluar
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-6 py-5" />
+                        <td className="px-6 py-5 text-right text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
+                          <UnitLines totals={group.totals} pick={(t) => t.incoming} sign="+" />
+                        </td>
+                        <td className="px-6 py-5 text-right text-sm font-extrabold text-red-700 dark:text-red-400">
+                          <UnitLines totals={group.totals} pick={(t) => t.outgoing} sign="-" />
+                        </td>
+                        <td className="px-6 py-5" />
+                      </tr>
+                      {isDateExpanded && group.rows.map((row: any, idx: number) => {
+                  const rowKey = `${group.key}-${idx}`;
                   const hasIncoming = row.incoming > 0;
                   const hasOutgoing = row.outgoing > 0;
-                  const isExpanded = !!expandedRows[idx];
+                  const isExpanded = !!expandedRows[rowKey];
 
                   return (
-                    <React.Fragment key={idx}>
+                    <React.Fragment key={rowKey}>
                       <tr
-                        onClick={() => toggleRow(idx)}
+                        onClick={() => toggleRow(rowKey)}
                         className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/20 border-b border-slate-100 dark:border-slate-800/80 transition text-slate-700 dark:text-slate-300 cursor-pointer ${
                           isExpanded ? "bg-slate-50/20 dark:bg-slate-800/10" : ""
                         }`}
                       >
-                        <td className="px-6 py-4 text-slate-500 font-medium text-xs">
+                        <td className="pl-14 pr-6 py-4 text-slate-500 font-medium text-xs">
                           <div className="flex items-center space-x-2">
                             <ChevronRight
                               className={`h-4 w-4 transition-transform duration-200 shrink-0 text-slate-400 ${
                                 isExpanded ? "rotate-90 text-blue-500" : ""
                               }`}
                             />
-                            <span>
-                              {new Date(row.date).toLocaleString("id-ID", {
-                                day: "numeric",
-                                month: "short",
-                                year: "numeric",
-                              })}
-                            </span>
+                            <span>{row.locations?.length ?? 0} lokasi</span>
                           </div>
                         </td>
                         <td className="px-6 py-4 font-bold text-slate-900 dark:text-slate-200">
@@ -325,7 +502,7 @@ export default function ReportsPage() {
                         <td
                           className={`px-6 py-4 text-right font-extrabold ${
                             hasIncoming
-                              ? "text-emerald-655 dark:text-emerald-400"
+                              ? "text-emerald-600 dark:text-emerald-400"
                               : "text-slate-400"
                           }`}
                         >
@@ -336,24 +513,19 @@ export default function ReportsPage() {
                                   +{row.incoming.toLocaleString("id-ID")}
                                   <TrendingUp className="h-3.5 w-3.5" />
                                 </span>
-                                <span className="text-xs text-slate-405 dark:text-slate-500 font-normal mt-0.5">
+                                <span className="text-xs text-slate-400 dark:text-slate-500 font-normal mt-0.5">
                                   +{formatSecondaryQty(row.incoming, row.product.uom)}
                                 </span>
                               </>
                             ) : (
-                              <>
-                                <span>0</span>
-                                <span className="text-xs text-slate-400 dark:text-slate-500 font-normal mt-0.5">
-                                  0 Kg
-                                </span>
-                              </>
+                              <EmptyQty />
                             )}
                           </div>
                         </td>
                         <td
                           className={`px-6 py-4 text-right font-extrabold ${
                             hasOutgoing
-                              ? "text-red-655 dark:text-red-400"
+                              ? "text-red-600 dark:text-red-400"
                               : "text-slate-400"
                           }`}
                         >
@@ -364,21 +536,16 @@ export default function ReportsPage() {
                                   -{row.outgoing.toLocaleString("id-ID")}
                                   <TrendingDown className="h-3.5 w-3.5" />
                                 </span>
-                                <span className="text-xs text-slate-405 dark:text-slate-500 font-normal mt-0.5">
+                                <span className="text-xs text-slate-400 dark:text-slate-500 font-normal mt-0.5">
                                   -{formatSecondaryQty(row.outgoing, row.product.uom)}
                                 </span>
                               </>
                             ) : (
-                              <>
-                                <span>0</span>
-                                <span className="text-xs text-slate-400 dark:text-slate-500 font-normal mt-0.5">
-                                  0 Kg
-                                </span>
-                              </>
+                              <EmptyQty />
                             )}
                           </div>
                         </td>
-                        <td className="px-6 py-4 text-right font-bold text-slate-805 dark:text-slate-105">
+                        <td className="px-6 py-4 text-right font-bold text-slate-800 dark:text-slate-100">
                           <div>
                             {row.closingStock.toLocaleString("id-ID")}{" "}
                             <span className="text-[10px] text-slate-400 font-normal">
@@ -555,7 +722,7 @@ export default function ReportsPage() {
                                                       <td className={`px-3 py-2 text-right font-bold text-[11px] ${
                                                         isIncoming
                                                           ? "text-emerald-650 dark:text-emerald-455"
-                                                          : "text-red-655 dark:text-red-455"
+                                                          : "text-red-600 dark:text-red-455"
                                                       }`}>
                                                         <div>
                                                           {isIncoming ? "+" : "-"}
@@ -594,6 +761,9 @@ export default function ReportsPage() {
                           </td>
                         </tr>
                       )}
+                    </React.Fragment>
+                  );
+                })}
                     </React.Fragment>
                   );
                 })

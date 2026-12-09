@@ -1,9 +1,22 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, ChevronRight, FileText, Layers } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarDays,
+  ChevronRight,
+  ChevronsUpDown,
+  FileText,
+  Layers,
+} from "lucide-react";
 import type { InternalTransferKind, InternalTransferRow } from "@bulog-wms/schema";
-import { formatSecondaryQty } from "@/lib/quantity";
+import {
+  formatQuantity,
+  formatSecondaryQty,
+  getSecondaryQty,
+  getSecondaryUnit,
+} from "@/lib/quantity";
 
 export type InternalKindFilter = "ALL" | InternalTransferKind;
 
@@ -67,6 +80,15 @@ interface DayProductGroup {
   documents: number;
 }
 
+interface DayGroup {
+  key: string;
+  label: string;
+  products: DayProductGroup[];
+  documents: Set<string>;
+  /** Keyed by secondary unit, values already converted to it */
+  totals: Record<string, { stack: number; other: number }>;
+}
+
 /** Local calendar day, matching how the Mutasi Persediaan tab shows dates */
 const dayKey = (iso: string) => {
   const d = new Date(iso);
@@ -110,6 +132,49 @@ export default function InternalTransferTable({
     return [...map.values()].sort((a, b) => b.date.getTime() - a.date.getTime());
   }, [visible]);
 
+  // One collapsible header per day, summing the moved qty per secondary unit (Kg / Lembar / Liter)
+  const days = useMemo(() => {
+    const map = new Map<string, DayGroup>();
+    for (const g of groups) {
+      const key = dayKey(g.date.toISOString());
+      let day = map.get(key);
+      if (!day) {
+        day = {
+          key,
+          label: g.date.toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+          products: [],
+          documents: new Set(),
+          totals: {},
+        };
+        map.set(key, day);
+      }
+      day.products.push(g);
+      g.rows.forEach((r) => day!.documents.add(r.documentUuid));
+      const t = (day.totals[getSecondaryUnit(g.product.uom)] ??= { stack: 0, other: 0 });
+      t.stack += getSecondaryQty(g.stackQty, g.product.uom);
+      t.other += getSecondaryQty(g.otherQty, g.product.uom);
+    }
+    return [...map.values()];
+  }, [groups]);
+
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
+  const toggleDay = (key: string) => setExpandedDays((prev) => ({ ...prev, [key]: !prev[key] }));
+  const allDaysExpanded = days.length > 0 && days.every((d) => expandedDays[d.key]);
+  const toggleAllDays = () => {
+    const next = !allDaysExpanded;
+    setExpandedDays(Object.fromEntries(days.map((d) => [d.key, next])));
+  };
+
+  const dayTotals = (totals: DayGroup["totals"], pick: (t: { stack: number; other: number }) => number) => (
+    <div className="flex flex-col items-end gap-1">
+      {Object.entries(totals).map(([unit, t]) => (
+        <div key={unit}>
+          {formatQuantity(pick(t))} {unit}
+        </div>
+      ))}
+    </div>
+  );
+
   const toggle = (key: string) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const qtyCell = (qty: number, uom: string, className: string) =>
@@ -148,6 +213,21 @@ export default function InternalTransferTable({
       </div>
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        {!isLoading && !error && days.length > 0 && (
+          <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+            <span className="text-xs font-semibold text-slate-500">
+              {days.length} hari · {groups.length} baris produk
+            </span>
+            <button
+              type="button"
+              onClick={toggleAllDays}
+              className="flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-500 cursor-pointer"
+            >
+              <ChevronsUpDown className="h-3.5 w-3.5" />
+              {allDaysExpanded ? "Tutup semua tanggal" : "Buka semua tanggal"}
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse table-layout-fixed">
             <thead className="bg-slate-50 dark:bg-slate-850/80 border-b border-slate-200 dark:border-slate-800">
@@ -180,14 +260,47 @@ export default function InternalTransferTable({
                     </span>
                   </td>
                 </tr>
-              ) : groups.length === 0 ? (
+              ) : days.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-16 text-center text-slate-400 font-medium">
                     Tidak ada mutasi internal untuk periode dan kriteria ini.
                   </td>
                 </tr>
               ) : (
-                groups.map((g) => {
+                days.map((day) => {
+                  const isDayExpanded = !!expandedDays[day.key];
+                  return (
+                    <React.Fragment key={day.key}>
+                      <tr
+                        onClick={() => toggleDay(day.key)}
+                        className="bg-slate-100/70 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 cursor-pointer transition"
+                      >
+                        <td colSpan={2} className="px-6 py-5">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <ChevronRight
+                              className={`h-4 w-4 transition-transform duration-200 shrink-0 text-slate-500 ${
+                                isDayExpanded ? "rotate-90 text-blue-500" : ""
+                              }`}
+                            />
+                            <CalendarDays className="h-4 w-4 text-blue-500 shrink-0" />
+                            <span className="font-extrabold text-slate-800 dark:text-slate-100">{day.label}</span>
+                            <span className="text-xs font-semibold text-slate-500">· {day.products.length} produk</span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-5 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {day.documents.size}
+                        </td>
+                        <td className="px-6 py-5 text-right text-sm font-extrabold text-violet-700 dark:text-violet-400">
+                          {dayTotals(day.totals, (t) => t.stack)}
+                        </td>
+                        <td className="px-6 py-5 text-right text-sm font-extrabold text-slate-600 dark:text-slate-300">
+                          {dayTotals(day.totals, (t) => t.other)}
+                        </td>
+                        <td className="px-6 py-5 text-right text-sm font-extrabold text-slate-800 dark:text-slate-100">
+                          {dayTotals(day.totals, (t) => t.stack + t.other)}
+                        </td>
+                      </tr>
+                      {isDayExpanded && day.products.map((g) => {
                   const isExpanded = !!expanded[g.key];
                   const uom = g.product.uom;
                   return (
@@ -198,16 +311,14 @@ export default function InternalTransferTable({
                           isExpanded ? "bg-slate-50/20 dark:bg-slate-800/10" : ""
                         }`}
                       >
-                        <td className="px-6 py-4 text-slate-500 font-medium text-xs">
+                        <td className="pl-14 pr-6 py-4 text-slate-500 font-medium text-xs">
                           <div className="flex items-center space-x-2">
                             <ChevronRight
                               className={`h-4 w-4 transition-transform duration-200 shrink-0 text-slate-400 ${
                                 isExpanded ? "rotate-90 text-blue-500" : ""
                               }`}
                             />
-                            <span>
-                              {g.date.toLocaleString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
-                            </span>
+                            <span>Detail dokumen</span>
                           </div>
                         </td>
                         <td className="px-6 py-4 font-bold text-slate-900 dark:text-slate-200">
@@ -354,6 +465,9 @@ export default function InternalTransferTable({
                           </td>
                         </tr>
                       )}
+                    </React.Fragment>
+                  );
+                })}
                     </React.Fragment>
                   );
                 })
