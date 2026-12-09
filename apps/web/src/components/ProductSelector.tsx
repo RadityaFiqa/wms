@@ -10,6 +10,8 @@ interface ProductSelectorProps {
   error?: string;
   onlyAvailable?: boolean;
   allowedProductIds?: number[];
+  /** Show products in stock at the active warehouse first, with a stock badge */
+  prioritizeStocked?: boolean;
 }
 
 export function ProductSelector({
@@ -18,6 +20,7 @@ export function ProductSelector({
   error,
   onlyAvailable,
   allowedProductIds,
+  prioritizeStocked,
 }: ProductSelectorProps) {
   const [inputValue, setInputValue] = useState("");
   const debouncedSearch = useDebounce(inputValue, 300);
@@ -26,6 +29,7 @@ export function ProductSelector({
     search: debouncedSearch || undefined,
     selectedId: value || undefined,
     onlyAvailable,
+    prioritizeStocked,
   });
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
 
@@ -85,7 +89,33 @@ export function ProductSelector({
         }
         className="text-sm"
         classNamePrefix="react-select"
-        styles={globalSelectStyles}
+        styles={{
+          ...globalSelectStyles,
+          // Long product names: wrap instead of cutting off with an ellipsis
+          singleValue: (base, props) => ({
+            ...(globalSelectStyles.singleValue?.(base, props) ?? base),
+            whiteSpace: "normal",
+            overflow: "visible",
+            textOverflow: "clip",
+          }),
+        }}
+        formatOptionLabel={(opt: any, { context }) =>
+          prioritizeStocked &&
+          context === "menu" &&
+          opt.product?.stockInWarehouse > 0 ? (
+            <div className="flex items-start justify-between gap-2">
+              <span className="min-w-0 whitespace-normal break-words">
+                {opt.label}
+              </span>
+              <span className="mt-0.5 shrink-0 whitespace-nowrap rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                Stok:{" "}
+                {Number(opt.product.stockInWarehouse).toLocaleString("id-ID")}
+              </span>
+            </div>
+          ) : (
+            opt.label
+          )
+        }
       />
       {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
     </div>

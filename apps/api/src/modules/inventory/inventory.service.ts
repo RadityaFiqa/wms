@@ -4,6 +4,7 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { OdooClient } from '../odoo/odoo-client';
 import { OdooSessionManager } from '../odoo/odoo-session.manager';
@@ -1001,6 +1002,57 @@ export class InventoryService {
   }
 
   /** Locations of the warehouse, limited to one gudang ("GBB 01/...") when given */
+  /**
+   * Product picker list with products in stock at the given warehouse first
+   * (sorted by name), followed by the remaining matching products. Each item
+   * carries `stockInWarehouse` (on-hand quantity in this warehouse, 0 if none).
+   */
+  async findProductsInStockFirst(
+    warehouseId: number,
+    where: Prisma.InventoryWhereInput,
+    take: number,
+  ) {
+    const stockedWhere: Prisma.QuantWhereInput = {
+      location: { warehouseId },
+      quantity: { gt: 0 },
+    };
+
+    const stocked = await this.prisma.inventory.findMany({
+      where: { AND: [where, { quants: { some: stockedWhere } }] },
+      orderBy: { name: 'asc' },
+      take,
+    });
+
+    const stockedIds = stocked.map((p) => p.id);
+    const others =
+      stocked.length < take
+        ? await this.prisma.inventory.findMany({
+            where: { AND: [where, { id: { notIn: stockedIds } }] },
+            orderBy: { name: 'asc' },
+            take: take - stocked.length,
+          })
+        : [];
+
+    const totals = stockedIds.length
+      ? await this.prisma.quant.groupBy({
+          by: ['inventoryId'],
+          where: { ...stockedWhere, inventoryId: { in: stockedIds } },
+          _sum: { quantity: true },
+        })
+      : [];
+    const stockById = new Map(
+      totals.map((t) => [t.inventoryId, t._sum.quantity ?? 0]),
+    );
+
+    return [
+      ...stocked.map((p) => ({
+        ...p,
+        stockInWarehouse: stockById.get(p.id) ?? 0,
+      })),
+      ...others.map((p) => ({ ...p, stockInWarehouse: 0 })),
+    ];
+  }
+
   locationWhere(warehouseId: number, gudang?: string) {
     const name = gudang?.trim();
     return name

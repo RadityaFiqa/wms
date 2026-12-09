@@ -72,6 +72,7 @@ export class InventoryController {
     @Query('selectedUuid') selectedUuid?: string,
     @Query('onlyAvailable') onlyAvailable?: string,
     @Query('limit') limit?: string,
+    @Query('prioritizeStocked') prioritizeStocked?: string,
   ) {
     const warehouseId = this.warehouseContext.getWarehouseId();
     if (!warehouseId) {
@@ -104,11 +105,15 @@ export class InventoryController {
 
     const take = limit ? parseInt(limit, 10) : 20;
 
-    const products = await this.prisma.inventory.findMany({
-      where,
-      orderBy: { name: 'asc' },
-      take,
-    });
+    // Optional: products in stock at the active warehouse first (Gate IN picker)
+    const products: any[] =
+      prioritizeStocked === 'true'
+        ? await this.service.findProductsInStockFirst(warehouseId, where, take)
+        : await this.prisma.inventory.findMany({
+            where,
+            orderBy: { name: 'asc' },
+            take,
+          });
 
     if (selectedId) {
       const selId = parseInt(selectedId, 10);

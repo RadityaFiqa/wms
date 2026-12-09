@@ -142,12 +142,20 @@ export function useWarehouseLocations() {
   };
 }
 
-export function useProducts(query?: { search?: string; selectedId?: number; selectedUuid?: string; onlyAvailable?: boolean }) {
+export function useProducts(query?: {
+  search?: string;
+  selectedId?: number;
+  selectedUuid?: string;
+  onlyAvailable?: boolean;
+  /** List products in stock at the active warehouse first (adds `stockInWarehouse`) */
+  prioritizeStocked?: boolean;
+}) {
   const searchParams = new URLSearchParams();
   if (query?.search) searchParams.append("search", query.search);
   if (query?.selectedId) searchParams.append("selectedId", String(query.selectedId));
   if (query?.selectedUuid) searchParams.append("selectedUuid", query.selectedUuid);
   if (query?.onlyAvailable) searchParams.append("onlyAvailable", "true");
+  if (query?.prioritizeStocked) searchParams.append("prioritizeStocked", "true");
 
   const queryString = searchParams.toString() ? `?${searchParams.toString()}` : "";
   const { data, error, isLoading, mutate } = useSWR(

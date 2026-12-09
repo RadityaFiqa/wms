@@ -495,6 +495,7 @@ export function AddCargoItemDrawer({
               <ProductSelector
                 value={selectedProduct?.id || 0}
                 onlyAvailable={cardType === "OUT"}
+                prioritizeStocked={cardType === "IN"}
                 allowedProductIds={allowedProductIds}
                 onChange={(id, productData) => {
                   if (productData) {
