@@ -3,12 +3,53 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { PrismaService } from '../../core/prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '@/core/prisma/prisma.service';
 import { PENDING_GATE_PRODUCT_WHERE } from '@/core/utils/stock-reconciliation';
+
+const ACTIVE_GATE_OPERATION = {
+  status: { notIn: ['CANCELED', 'REJECTED'] },
+} satisfies Prisma.GateOperationWhereInput;
+
+// A done document linked to an active gate operation only through the junction table
+// (no gate line allocated to it) still counts: its whole ERP qty is an adjustment.
+const LINKED_TO_ACTIVE_GATE_OPERATION = {
+  gateOperationLinks: { some: { gateOperation: ACTIVE_GATE_OPERATION } },
+} satisfies Prisma.DocumentReferenceWhereInput;
+
+type DocMoveLine = {
+  inventoryId: number;
+  quantity: number;
+  sourceLocationId: number | null;
+  destinationLocationId: number | null;
+};
 
 @Injectable()
 export class ReconciliationService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Stacks a done document moved this product from/to according to its ERP move lines,
+   * used to place an adjustment when no gate line of the document has a location.
+   */
+  private getMoveLineLocations(
+    pickingTypeCode: string,
+    moveLines: DocMoveLine[],
+    inventoryId: number,
+    isValidLocation: (locationId: number) => boolean,
+  ): Map<number, number> {
+    const result = new Map<number, number>();
+    for (const line of moveLines) {
+      if (line.inventoryId !== inventoryId || line.quantity <= 0) continue;
+      const locId =
+        pickingTypeCode === 'incoming'
+          ? line.destinationLocationId
+          : line.sourceLocationId;
+      if (!locId || !isValidLocation(locId)) continue;
+      result.set(locId, (result.get(locId) || 0) + line.quantity);
+    }
+    return result;
+  }
 
   private distributeAdjustment(
     adjustment: number,
@@ -180,6 +221,7 @@ export class ReconciliationService {
               },
             },
           },
+          LINKED_TO_ACTIVE_GATE_OPERATION,
         ],
       },
       include: {
@@ -427,10 +469,16 @@ export class ReconciliationService {
               },
             },
           },
+          LINKED_TO_ACTIVE_GATE_OPERATION,
         ],
       },
       include: {
         items: {
+          where: {
+            inventoryId: inventory.id,
+          },
+        },
+        moveLines: {
           where: {
             inventoryId: inventory.id,
           },
@@ -516,11 +564,22 @@ export class ReconciliationService {
           });
 
           // Proportional distribution of adjustment to locations
-          if (locQties.size > 0) {
-            const locList = Array.from(locQties.entries()).map(([id, qty]) => ({
-              id,
-              qty,
-            }));
+          const adjustmentBase =
+            locQties.size > 0
+              ? locQties
+              : this.getMoveLineLocations(
+                  pickingTypeCode,
+                  doc.moveLines,
+                  inventory.id,
+                  (locId) => locationsMap.has(locId),
+                );
+          if (adjustmentBase.size > 0) {
+            const locList = Array.from(adjustmentBase.entries()).map(
+              ([id, qty]) => ({
+                id,
+                qty,
+              }),
+            );
             const distributed = this.distributeAdjustment(adjustment, locList);
             for (const [locId, locAdj] of distributed.entries()) {
               locationAdjustmentsMap.set(
@@ -555,6 +614,9 @@ export class ReconciliationService {
           uniqueLocationIds.add(gp.locationId);
         }
       }
+    }
+    for (const locId of locationAdjustmentsMap.keys()) {
+      uniqueLocationIds.add(locId);
     }
 
     // Group contributing gate operations by location
@@ -706,6 +768,7 @@ export class ReconciliationService {
         },
         include: {
           items: true,
+          moveLines: true,
           operationProducts: {
             where: {
               gateOperation: { status: { notIn: ['CANCELED', 'REJECTED'] } },
@@ -717,9 +780,17 @@ export class ReconciliationService {
               products: { where: { documentReferenceId: null } },
             },
           },
+          _count: {
+            select: {
+              gateOperationLinks: {
+                where: { gateOperation: ACTIVE_GATE_OPERATION },
+              },
+            },
+          },
         },
       }),
     ]);
+    const warehouseLocationIds = new Set(quants.map((q) => q.locationId));
 
     type LocAcc = {
       erpQty: number;
@@ -791,9 +862,8 @@ export class ReconciliationService {
             );
           }
         }
-        if (!hasGateProduct || sumGateQty === erpQty || locQties.size === 0) {
-          continue;
-        }
+        const isLinked = hasGateProduct || doc._count.gateOperationLinks > 0;
+        if (!isLinked || sumGateQty === erpQty) continue;
 
         const adjustment =
           doc.pickingTypeCode === 'incoming'
@@ -801,10 +871,23 @@ export class ReconciliationService {
             : erpQty - sumGateQty;
         if (adjustment === 0) continue;
 
-        const locList = Array.from(locQties.entries()).map(([id, qty]) => ({
-          id,
-          qty,
-        }));
+        const adjustmentBase =
+          locQties.size > 0
+            ? locQties
+            : this.getMoveLineLocations(
+                doc.pickingTypeCode,
+                doc.moveLines,
+                invId,
+                (locId) => warehouseLocationIds.has(locId),
+              );
+        if (adjustmentBase.size === 0) continue;
+
+        const locList = Array.from(adjustmentBase.entries()).map(
+          ([id, qty]) => ({
+            id,
+            qty,
+          }),
+        );
         const distributed = this.distributeAdjustment(adjustment, locList);
         for (const [locId, locAdj] of distributed.entries()) {
           getAcc(invId, locId).adjustmentQty += locAdj;
