@@ -585,7 +585,7 @@ function paintStackMap(layout: StackMapAreaLayout, warehouseName: string, printe
   ctx.fillStyle = COLORS.muted;
   ctx.font = `14px ${FONT}`;
   ctx.textBaseline = "middle";
-  ctx.fillText("Bulog WMS · Visualization · Peta tumpukan", PAD, fy + FOOTER_H / 2);
+  ctx.fillText("Bulog WMS · Stock Analytics · Peta tumpukan", PAD, fy + FOOTER_H / 2);
   ctx.textAlign = "right";
   ctx.fillText("Kuantum dari stok ERP saat ini, termasuk gate belum diadministrasikan", width - PAD, fy + FOOTER_H / 2);
   ctx.textAlign = "left";

@@ -7,17 +7,20 @@ import {
   Check,
   Receipt,
   Calendar,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
+import { useDocumentUsage } from "@/hooks/useTagihan";
 import { useNonCommodityOrders } from "@/hooks/useNonCommodityOrders";
 import { useDebounce } from "@/hooks/useDebounce";
+import TablePagination from "@/components/TablePagination";
+import { UsedInTagihanBadge } from "@/components/finance/tagihan/UsedInTagihanBadge";
 
 interface NonCommoditySelectorModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelect: (orders: any[]) => void;
   alreadySelectedDocs: any[];
+  /** Tagihan being edited; its own documents are not marked as used */
+  currentTagihanUuid?: string;
 }
 
 export function NonCommoditySelectorModal({
@@ -25,6 +28,7 @@ export function NonCommoditySelectorModal({
   onClose,
   onSelect,
   alreadySelectedDocs,
+  currentTagihanUuid,
 }: NonCommoditySelectorModalProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearch = useDebounce(searchTerm, 350);
@@ -50,6 +54,8 @@ export function NonCommoditySelectorModal({
 
   const orders = ordersData?.data || [];
   const meta = ordersData?.meta || { total: 0, totalPages: 1 };
+
+  const usedIn = useDocumentUsage(isOpen ? orders.map((o: any) => o.uuid) : [], currentTagihanUuid);
 
   const handleToggle = (order: any) => {
     const newMap = new Map(selectedMap);
@@ -186,6 +192,7 @@ export function NonCommoditySelectorModal({
                           {formattedDate}
                         </span>
                       </div>
+                      <UsedInTagihanBadge tagihans={usedIn(po.uuid)} />
                     </div>
                   </div>
                 );
@@ -195,26 +202,8 @@ export function NonCommoditySelectorModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850/80 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage(Math.max(1, page - 1))}
-              className="p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold">
-              Halaman {page} / {meta.totalPages || 1}
-            </span>
-            <button
-              disabled={page >= meta.totalPages}
-              onClick={() => setPage(page + 1)}
-              className="p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850/80 flex flex-wrap items-center justify-between gap-4">
+          <TablePagination page={page} totalPages={meta.totalPages} onPageChange={setPage} />
 
           <div className="flex items-center gap-2">
             <button

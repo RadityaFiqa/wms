@@ -15,8 +15,6 @@ import { parseCSV, validateAndMapCSV, CSVRowData } from "@/lib/csv";
 import { toast } from "sonner";
 import {
   Search,
-  ChevronLeft,
-  ChevronRight,
   Warehouse,
   MapPin,
   Calendar,
@@ -45,6 +43,7 @@ import {
   AlertCircle,
   Info,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 export default function StackCardManagePage() {
   const { user, activeWarehouse, hasPermission } = useAuthStore();
@@ -564,7 +563,7 @@ export default function StackCardManagePage() {
         <div>
           {/* Breadcrumbs */}
           <div className="flex items-center space-x-2 text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-            <span>Kartu Tumpukan</span>
+            <span>Stack Cards</span>
             <span>/</span>
             <span className="text-blue-600">Manage</span>
           </div>
@@ -577,7 +576,7 @@ export default function StackCardManagePage() {
               <ArrowLeft className="h-5 w-5" />
             </Link>
             <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
-              Manage Data Kartu Tumpukan
+              Stack Cards
             </h1>
           </div>
           <p className="text-slate-500 dark:text-slate-400 mt-1 ml-9 text-sm">
@@ -1044,7 +1043,7 @@ export default function StackCardManagePage() {
 
             {/* Pagination footer */}
             {sortedStackCards.length > 0 && (
-              <div className="bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between">
+              <div className="bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs font-semibold text-slate-500">
                   Menampilkan <span className="text-slate-800 dark:text-slate-250">{(page - 1) * limit + 1}</span> -{" "}
                   <span className="text-slate-800 dark:text-slate-250">
@@ -1054,25 +1053,7 @@ export default function StackCardManagePage() {
                 </span>
 
                 <div className="flex items-center space-x-2">
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => setPage(page - 1)}
-                    className="p-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-750 disabled:opacity-40 disabled:hover:bg-white cursor-pointer transition text-xs"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-
-                  <span className="text-xs font-bold text-slate-600 dark:text-slate-350">
-                    Halaman {page} dari {totalPages}
-                  </span>
-
-                  <button
-                    disabled={page >= totalPages}
-                    onClick={() => setPage(page + 1)}
-                    className="p-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-750 disabled:opacity-40 disabled:hover:bg-white cursor-pointer transition text-xs"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+                  <TablePagination page={page} totalPages={totalPages} onPageChange={setPage} />
 
                   <select
                     value={limit}

@@ -10,7 +10,6 @@ import {
   Truck,
   Plus,
   Search,
-  ChevronLeft,
   ChevronRight,
   ChevronDown,
   Filter,
@@ -20,6 +19,7 @@ import {
   FileText,
   User,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 export default function GateOperationsListPage() {
   const [search, setSearch] = useState("");
@@ -292,29 +292,12 @@ export default function GateOperationsListPage() {
 
             {/* Pagination */}
             {data.totalPages > 1 && (
-              <div className="px-6 py-4 border-t border-slate-150 flex items-center justify-between">
+              <div className="px-6 py-4 border-t border-slate-150 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-slate-500">
                   Halaman <strong>{page}</strong> dari{" "}
                   <strong>{data.totalPages}</strong> ({data.total} total item)
                 </span>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page === 1}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent transition cursor-pointer"
-                  >
-                    <ChevronLeft className="h-4.5 w-4.5" />
-                  </button>
-                  <button
-                    onClick={() =>
-                      setPage((p) => Math.min(data.totalPages, p + 1))
-                    }
-                    disabled={page === data.totalPages}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent transition cursor-pointer"
-                  >
-                    <ChevronRight className="h-4.5 w-4.5" />
-                  </button>
-                </div>
+                <TablePagination page={page} totalPages={data.totalPages} onPageChange={setPage} />
               </div>
             )}
           </>

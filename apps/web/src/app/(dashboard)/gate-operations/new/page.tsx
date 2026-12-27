@@ -409,7 +409,7 @@ export default function CreateGateOperationPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight flex items-center">
             <Truck className="h-6 w-6 text-blue-606 mr-2 shrink-0" />
-            Catat Operasi Gerbang
+            New Gate Operation
           </h1>
           <p className="text-slate-500 text-xs mt-0.5">
             Form pencatatan log masuk dan keluar gerbang kendaraan WMS.
@@ -943,7 +943,7 @@ export default function CreateGateOperationPage() {
             ) : (
               <>
                 <Save className="h-4 w-4 mr-2" />
-                Simpan Log Gerbang
+                Simpan Gate Operation
               </>
             )}
           </button>

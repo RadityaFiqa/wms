@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -12,8 +12,6 @@ import {
   Calendar,
   Loader2,
   AlertCircle,
-  FileSignature,
-  ReceiptText,
 } from "lucide-react";
 import {
   useTagihanDetail,
@@ -25,7 +23,11 @@ import { ErpDocumentSelectorModal } from "@/components/finance/tagihan/ErpDocume
 import { NonCommoditySelectorModal } from "@/components/finance/tagihan/NonCommoditySelectorModal";
 import { CreateStatusModal } from "@/components/finance/tagihan/CreateStatusModal";
 import { TagihanSummaryTable } from "@/components/finance/tagihan/TagihanSummaryTable";
-import { TagihanExportReports } from "@/components/finance/tagihan/TagihanExportReports";
+import { TagihanCommodityTable } from "@/components/finance/tagihan/TagihanCommodityTable";
+import {
+  TagihanCostComponents,
+  type CostComponentRow,
+} from "@/components/finance/tagihan/TagihanCostComponents";
 import { TagihanFilesManager } from "@/components/finance/tagihan/TagihanFilesManager";
 import {
   RelatedDocumentsManager,
@@ -33,10 +35,19 @@ import {
 } from "@/components/finance/tagihan/RelatedDocumentsManager";
 import { GenerateSuratPermohonanModal } from "@/components/finance/tagihan/documents/GenerateSuratPermohonanModal";
 import { GenerateTandaTerimaModal } from "@/components/finance/tagihan/documents/GenerateTandaTerimaModal";
-import { TagihanGeneratedDocuments } from "@/components/finance/tagihan/documents/TagihanGeneratedDocuments";
+import { GenerateBeritaAcaraModal } from "@/components/finance/tagihan/documents/GenerateBeritaAcaraModal";
+import { GenerateFormKualitasModal } from "@/components/finance/tagihan/documents/GenerateFormKualitasModal";
+import { MergeDocumentsModal } from "@/components/finance/tagihan/documents/MergeDocumentsModal";
+import { TagihanDocumentsPanel } from "@/components/finance/tagihan/documents/TagihanDocumentsPanel";
 import { useTagihanGeneratedDocuments } from "@/hooks/useTagihanDocuments";
 import { getSecondaryQty, getSecondaryUnit } from "@/lib/quantity";
-import { validateTagihanTypeRules, type TagihanType } from "@bulog-wms/schema";
+import { toDateTimeLocal } from "@/lib/datetime-local";
+import {
+  isReprocessTagihanType,
+  validateTagihanTypeRules,
+  type TagihanDocumentPurpose,
+  type TagihanType,
+} from "@bulog-wms/schema";
 import { useAuthStore } from "@/store/auth";
 
 export default function TagihanDetailPage() {
@@ -53,8 +64,13 @@ export default function TagihanDetailPage() {
   const { statuses, refresh: refreshStatuses } = useMasterTagihanStatuses();
   const { documents: generatedDocs, isLoading: generatedDocsLoading } = useTagihanGeneratedDocuments(uuid);
   const canGenerateDocuments = hasPermission("update", "Tagihan");
-  const [docModal, setDocModal] = useState<"SURAT_PERMOHONAN" | "TANDA_TERIMA" | null>(null);
-  const isGenerating = (purpose: "SURAT_PERMOHONAN" | "TANDA_TERIMA") =>
+  const [isSuratModalOpen, setIsSuratModalOpen] = useState(false);
+  const [isTandaTerimaModalOpen, setIsTandaTerimaModalOpen] = useState(false);
+  const [isBeritaAcaraModalOpen, setIsBeritaAcaraModalOpen] = useState(false);
+  const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
+  // Receiving documents to make a Form Kualitas for; null = dialog closed
+  const [formKualitasSelection, setFormKualitasSelection] = useState<string[] | null>(null);
+  const isGenerating = (purpose: TagihanDocumentPurpose) =>
     generatedDocs.some((d) => d.purpose === purpose && d.status === "PROCESSING");
 
   // Mode: View vs Edit
@@ -71,6 +87,35 @@ export default function TagihanDetailPage() {
   const [selectedPoDocs, setSelectedPoDocs] = useState<any[]>([]);
   const [manualDocs, setManualDocs] = useState<ManualDocItem[]>([]);
   const [costs, setCosts] = useState<Record<string, number>>({});
+  const [excludedItemUuids, setExcludedItemUuids] = useState<string[]>([]);
+  const [costComponents, setCostComponents] = useState<CostComponentRow[]>([]);
+
+  const isReprocess = isReprocessTagihanType(type);
+  // Documents with only the items that are billed
+  const billedErpDocs = useMemo(
+    () =>
+      isReprocess && excludedItemUuids.length > 0
+        ? selectedErpDocs.map((d) => ({
+            ...d,
+            items: (d.items || []).filter((it: any) => !excludedItemUuids.includes(it.uuid)),
+          }))
+        : selectedErpDocs,
+    [selectedErpDocs, excludedItemUuids, isReprocess],
+  );
+  const billedKg = (pickingTypeCode: string) =>
+    billedErpDocs
+      .filter((d) => (d.pickingTypeCode || "").toLowerCase() === pickingTypeCode)
+      .flatMap((d) => d.items || [])
+      // Sacks and sheets are not weight
+      .filter((it) => getSecondaryUnit(it.uom) === "Kg")
+      .reduce((sum, it) => sum + getSecondaryQty(Number(it.quantity || it.productQty || 0), it.uom), 0);
+
+  // Every receipt of rice gets its own Form Kualitas
+  const receivingDocuments = billedErpDocs.filter(
+    (d) =>
+      (d.pickingTypeCode || "").toLowerCase() === "incoming" &&
+      (d.items || []).some((it: any) => getSecondaryUnit(it.uom) === "Kg"),
+  );
 
   // Modals
   const [isErpModalOpen, setIsErpModalOpen] = useState(false);
@@ -82,17 +127,13 @@ export default function TagihanDetailPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Initialize edit form when tagihan loads or when entering edit mode
+  // Sync the form with the saved tagihan; background refetches must not wipe unsaved edits
   useEffect(() => {
-    if (tagihan) {
+    if (tagihan && !isEditing) {
       setType(tagihan.type || "LOADING");
       setDocumentNumber(tagihan.documentNumber || "");
       setStatusUuid(tagihan.status?.uuid || "");
-      setTagihanDate(
-        tagihan.tagihanDate
-          ? new Date(tagihan.tagihanDate).toISOString().slice(0, 16)
-          : "",
-      );
+      setTagihanDate(tagihan.tagihanDate ? toDateTimeLocal(tagihan.tagihanDate) : "");
       setNotes(tagihan.notes || "");
 
       // Map ERP documents
@@ -124,6 +165,16 @@ export default function TagihanDetailPage() {
         costMap[key] = s.costPerUnit || 0;
       });
       setCosts(costMap);
+
+      setExcludedItemUuids(tagihan.excludedItemUuids || []);
+      setCostComponents(
+        (tagihan.costComponents || []).map((c: any) => ({
+          key: c.uuid,
+          name: c.name,
+          quantity: c.quantity,
+          costPerUnit: c.costPerUnit,
+        })),
+      );
     }
   }, [tagihan, isEditing]);
 
@@ -216,6 +267,19 @@ export default function TagihanDetailPage() {
   const handleSaveEdit = async () => {
     setActionError(null);
 
+    if (!documentNumber.trim()) {
+      setActionError("Nomor Dokumen / SDI wajib diisi.");
+      return;
+    }
+    if (!tagihanDate) {
+      setActionError("Tanggal / waktu tagihan wajib diisi.");
+      return;
+    }
+    if (isReprocess && costComponents.some((c) => !c.name.trim())) {
+      setActionError("Semua bagian pada Susunan Biaya wajib memiliki nama.");
+      return;
+    }
+
     if (selectedErpDocs.length > 0) {
       const val = validateTagihanTypeRules(type, selectedErpDocs);
       if (!val.isValid) {
@@ -236,7 +300,7 @@ export default function TagihanDetailPage() {
       string,
       { documentType: string; uom: string; quantity: number }
     >();
-    for (const doc of selectedErpDocs) {
+    for (const doc of billedErpDocs) {
       const code = (doc.pickingTypeCode || "").toLowerCase();
       let docType = "INT";
       if (code === "incoming") docType = "IN";
@@ -269,13 +333,15 @@ export default function TagihanDetailPage() {
 
     setIsSaving(true);
     try {
-      // Note: documentNumber and tagihanDate are read-only on edit and kept identical
-      // For Role Finance, type and notes are also kept identical
+      // Main info (number, date, type, notes) is read-only for Role Finance
+      const dateChanged = tagihanDate !== toDateTimeLocal(tagihan.tagihanDate);
       await updateTagihan(uuid, {
-        documentNumber: tagihan.documentNumber,
+        documentNumber: isFinance ? tagihan.documentNumber : documentNumber.trim(),
         type: isFinance ? tagihan.type : type,
         statusUuid: statusUuid || null,
-        tagihanDate: tagihan.tagihanDate,
+        // Resend the stored value when untouched: the input drops the seconds
+        tagihanDate:
+          !isFinance && dateChanged ? new Date(tagihanDate).toISOString() : tagihan.tagihanDate,
         notes: isFinance ? (tagihan.notes || null) : (notes.trim() || null),
         erpDocumentUuids: selectedErpDocs.map((d) => d.uuid),
         nonCommodityDocumentUuids: selectedPoDocs.map((d) => d.uuid),
@@ -284,6 +350,14 @@ export default function TagihanDetailPage() {
           description: m.description?.trim() || null,
         })),
         summaries: summariesPayload,
+        excludedItemUuids: isReprocess ? excludedItemUuids : [],
+        costComponents: isReprocess
+          ? costComponents.map((c) => ({
+              name: c.name.trim(),
+              quantity: c.quantity,
+              costPerUnit: c.costPerUnit,
+            }))
+          : [],
       });
 
       setIsEditing(false);
@@ -333,7 +407,7 @@ export default function TagihanDetailPage() {
           href="/finance/tagihan"
           className="inline-flex items-center px-4 py-2 bg-slate-800 text-white rounded-xl text-xs font-bold"
         >
-          Kembali ke Billing Management
+          Kembali ke Billing
         </Link>
       </div>
     );
@@ -358,32 +432,12 @@ export default function TagihanDetailPage() {
           className="inline-flex items-center text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition gap-1.5"
         >
           <ArrowLeft className="h-4 w-4" />
-          Kembali ke Billing Management
+          Kembali ke Billing
         </Link>
 
         <div className="flex items-center gap-2">
           {!isEditing ? (
             <>
-              {canGenerateDocuments && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setDocModal("SURAT_PERMOHONAN")}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
-                  >
-                    <FileSignature className="h-3.5 w-3.5 text-emerald-600" />
-                    Generate Dokumen
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDocModal("TANDA_TERIMA")}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
-                  >
-                    <ReceiptText className="h-3.5 w-3.5 text-amber-600" />
-                    Generate Tanda Terima
-                  </button>
-                </>
-              )}
               <button
                 type="button"
                 onClick={() => setIsEditing(true)}
@@ -448,24 +502,26 @@ export default function TagihanDetailPage() {
           <div className="space-y-1">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block flex items-center gap-1.5">
               No. Dokumen / SDI
-              {isEditing && (
+              {isEditing && !canEditMainInfo && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-900/50">
                   <Lock className="h-3 w-3" /> Read-only
                 </span>
               )}
             </span>
-            {isEditing ? (
-              <div className="relative">
+            {isEditing && canEditMainInfo ? (
+              <div>
                 <input
                   type="text"
+                  aria-label="No. Dokumen / SDI"
                   value={documentNumber}
-                  disabled
-                  readOnly
-                  className="text-xl font-black font-mono text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 cursor-not-allowed select-all"
+                  onChange={(e) => setDocumentNumber(e.target.value)}
+                  className="text-xl font-black font-mono text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 focus:outline-none focus:border-emerald-500"
                 />
-                <span className="block text-[10px] text-slate-400 font-medium mt-1">
-                  Nomor dokumen tagihan tidak dapat diubah setelah dibuat.
-                </span>
+                {generatedDocs.length > 0 && documentNumber.trim() !== tagihan.documentNumber && (
+                  <span className="block text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1">
+                    Dokumen yang sudah dibuat tetap memakai nomor lama. Buat ulang setelah menyimpan.
+                  </span>
+                )}
               </div>
             ) : (
               <h2 className="text-2xl font-black font-mono text-emerald-700 dark:text-emerald-400 tracking-tight select-all">
@@ -524,23 +580,18 @@ export default function TagihanDetailPage() {
           <div>
             <span className="block text-slate-400 text-[10px] uppercase font-bold tracking-wider mb-0.5 flex items-center gap-1">
               Tanggal / Waktu Tagihan
-              {isEditing && (
+              {isEditing && !canEditMainInfo && (
                 <Lock className="h-3 w-3 text-amber-600 dark:text-amber-400 inline" />
               )}
             </span>
-            {isEditing ? (
-              <div>
-                <input
-                  type="datetime-local"
-                  value={tagihanDate}
-                  disabled
-                  readOnly
-                  className="w-full bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg p-1.5 text-xs text-slate-500 dark:text-slate-400 cursor-not-allowed"
-                />
-                <span className="block text-[10px] text-slate-400 font-medium mt-1">
-                  Tanggal tagihan tidak dapat diubah setelah dibuat.
-                </span>
-              </div>
+            {isEditing && canEditMainInfo ? (
+              <input
+                type="datetime-local"
+                aria-label="Tanggal / Waktu Tagihan"
+                value={tagihanDate}
+                onChange={(e) => setTagihanDate(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-1.5 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+              />
             ) : (
               <strong className="text-slate-700 dark:text-slate-300 font-semibold flex items-center gap-1.5">
                 <Calendar className="h-3.5 w-3.5 text-slate-400" />
@@ -634,28 +685,57 @@ export default function TagihanDetailPage() {
         readOnly={!isEditing}
       />
 
-      {/* Section: Tagihan Summary Table */}
-      <TagihanSummaryTable
-        selectedErpDocs={selectedErpDocs}
-        costs={costs}
-        onCostChange={(key, val) => setCosts((prev) => ({ ...prev, [key]: val }))}
-        readOnly={!isEditing}
-        initialSummaries={tagihan.summaries}
-      />
+      {isReprocess && (
+        <>
+          <TagihanCommodityTable
+            docs={selectedErpDocs}
+            excludedItemUuids={excludedItemUuids}
+            onToggleItem={(itemUuid) =>
+              setExcludedItemUuids((prev) =>
+                prev.includes(itemUuid) ? prev.filter((u) => u !== itemUuid) : [...prev, itemUuid],
+              )
+            }
+            readOnly={!isEditing}
+          />
+          <TagihanCostComponents
+            tagihanType={type}
+            components={costComponents}
+            onChange={setCostComponents}
+            outKg={billedKg("outgoing")}
+            inKg={billedKg("incoming")}
+            readOnly={!isEditing}
+          />
+        </>
+      )}
 
-      {/* Section: Export & Reports (Commodity Recap & Odoo Report) */}
-      <TagihanExportReports
+      {/* Section: Tagihan Summary Table (replaced by the cost split when there is one) */}
+      {!(isReprocess && costComponents.length > 0) && (
+        <TagihanSummaryTable
+          selectedErpDocs={billedErpDocs}
+          costs={costs}
+          onCostChange={(key, val) => setCosts((prev) => ({ ...prev, [key]: val }))}
+          readOnly={!isEditing}
+          initialSummaries={tagihan.summaries}
+        />
+      )}
+
+      {/* Section: Generated documents and exported reports */}
+      <TagihanDocumentsPanel
         tagihanUuid={uuid}
         tagihanType={tagihan.type}
-        hasErpDocuments={(selectedErpDocs || []).length > 0}
-        onFilesChange={refresh}
-      />
-
-      {/* Section: Generated Surat Permohonan & Tanda Terima */}
-      <TagihanGeneratedDocuments
-        tagihanUuid={uuid}
+        costColumns={(tagihan.costComponents || []).map((c: any) => c.name)}
+        hasErpDocuments={(tagihan.documentReferences || []).length > 0}
         documents={generatedDocs}
         isLoading={generatedDocsLoading}
+        canGenerate={canGenerateDocuments}
+        isEditing={isEditing}
+        onGenerateSurat={() => setIsSuratModalOpen(true)}
+        onGenerateTandaTerima={() => setIsTandaTerimaModalOpen(true)}
+        receivingDocuments={receivingDocuments}
+        onGenerateBeritaAcara={() => setIsBeritaAcaraModalOpen(true)}
+        onGenerateFormKualitas={setFormKualitasSelection}
+        onMerge={() => setIsMergeModalOpen(true)}
+        onFilesChange={refresh}
       />
 
       {/* Section: Supporting Files Manager */}
@@ -667,20 +747,46 @@ export default function TagihanDetailPage() {
       />
 
       {/* Modals */}
-      {docModal === "SURAT_PERMOHONAN" && (
+      {isSuratModalOpen && (
         <GenerateSuratPermohonanModal
           tagihanUuid={uuid}
           tagihanType={tagihan.type}
           isProcessing={isGenerating("SURAT_PERMOHONAN")}
-          onClose={() => setDocModal(null)}
+          onClose={() => setIsSuratModalOpen(false)}
         />
       )}
-      {docModal === "TANDA_TERIMA" && (
+      {isBeritaAcaraModalOpen && (
+        <GenerateBeritaAcaraModal
+          tagihanUuid={uuid}
+          tagihanType={tagihan.type}
+          isProcessing={isGenerating("BERITA_ACARA_RAMPUNG")}
+          onClose={() => setIsBeritaAcaraModalOpen(false)}
+        />
+      )}
+      {formKualitasSelection && (
+        <GenerateFormKualitasModal
+          tagihanUuid={uuid}
+          tagihanType={tagihan.type}
+          initialSelection={formKualitasSelection}
+          processing={generatedDocs
+            .filter((d) => d.purpose === "FORM_KUALITAS" && d.status === "PROCESSING")
+            .map((d) => d.documentReferenceUuid ?? "")}
+          onClose={() => setFormKualitasSelection(null)}
+        />
+      )}
+      {isMergeModalOpen && (
+        <MergeDocumentsModal
+          tagihanUuid={uuid}
+          canMerge={canGenerateDocuments}
+          onClose={() => setIsMergeModalOpen(false)}
+        />
+      )}
+      {isTandaTerimaModalOpen && (
         <GenerateTandaTerimaModal
           tagihanUuid={uuid}
           tagihanType={tagihan.type}
           isProcessing={isGenerating("TANDA_TERIMA")}
-          onClose={() => setDocModal(null)}
+          onClose={() => setIsTandaTerimaModalOpen(false)}
         />
       )}
 
@@ -690,6 +796,7 @@ export default function TagihanDetailPage() {
         onSelect={(docs) => setSelectedErpDocs(docs)}
         tagihanType={type}
         alreadySelectedDocs={selectedErpDocs}
+        currentTagihanUuid={uuid}
       />
 
       <NonCommoditySelectorModal
@@ -697,6 +804,7 @@ export default function TagihanDetailPage() {
         onClose={() => setIsPoModalOpen(false)}
         onSelect={(pos) => setSelectedPoDocs(pos)}
         alreadySelectedDocs={selectedPoDocs}
+        currentTagihanUuid={uuid}
       />
 
       <CreateStatusModal

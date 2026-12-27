@@ -9,7 +9,6 @@ import { toast } from "sonner";
 import {
   ShieldCheck,
   Search,
-  ChevronLeft,
   ChevronRight,
   ChevronDown,
   Filter,
@@ -20,6 +19,7 @@ import {
   FileText,
   User,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 const getProductDetails = (item: any) => {
   if (!item) return { sku: "-", name: "-", uom: "-" };
@@ -256,7 +256,7 @@ export default function GateVerificationListPage() {
       <div>
         <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight flex items-center">
           <ShieldCheck className="h-8 w-8 text-blue-606 mr-3 shrink-0" />
-          Verifikasi Gate
+          Gate Verification
         </h1>
         <p className="text-slate-500 mt-1">
           Lakukan audit dan verifikasi logistik untuk kendaraan masuk/keluar di{" "}
@@ -476,30 +476,13 @@ export default function GateVerificationListPage() {
 
             {/* Pagination */}
             {data.totalPages > 1 && (
-              <div className="px-6 py-4 border-t border-slate-150 flex items-center justify-between">
+              <div className="px-6 py-4 border-t border-slate-150 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-slate-500">
                   Halaman <strong>{page}</strong> dari{" "}
                   <strong>{data.totalPages}</strong> ({data.total} total
                   antrean)
                 </span>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page === 1}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent transition cursor-pointer"
-                  >
-                    <ChevronLeft className="h-4.5 w-4.5" />
-                  </button>
-                  <button
-                    onClick={() =>
-                      setPage((p) => Math.min(data.totalPages, p + 1))
-                    }
-                    disabled={page === data.totalPages}
-                    className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent transition cursor-pointer"
-                  >
-                    <ChevronRight className="h-4.5 w-4.5" />
-                  </button>
-                </div>
+                <TablePagination page={page} totalPages={data.totalPages} onPageChange={setPage} />
               </div>
             )}
           </>

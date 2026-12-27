@@ -42,6 +42,11 @@ export const API_ROUTES = {
     removeDocumentReference: (uuid: string, docRefId: number) =>
       `/gate-operations/${uuid}/document-references/${docRefId}`,
     cargo: (uuid: string) => `/gate-operations/${uuid}/cargo`,
+    update: (uuid: string) => `/gate-operations/${uuid}`,
+    assignDocument: "/gate-operations/document-assignments",
+    previewAssignDocument: "/gate-operations/document-assignments/preview",
+    unassignDocument: (cargoUuid: string) =>
+      `/gate-operations/cargo/${cargoUuid}/document-reference`,
     updateCargo: (cargoUuid: string) => `/gate-operations/cargo/${cargoUuid}`,
     deleteCargo: (cargoUuid: string) => `/gate-operations/cargo/${cargoUuid}`,
   },
@@ -99,6 +104,7 @@ export const API_ROUTES = {
       statuses: "/tagihan/statuses",
       createStatus: "/tagihan/statuses",
       erpCandidates: "/tagihan/erp-candidates",
+      documentUsage: "/tagihan/document-usage",
       uploadFile: (uuid: string) => `/tagihan/${uuid}/files`,
       deleteFile: (uuid: string, fileUuid: string) =>
         `/tagihan/${uuid}/files/${fileUuid}`,
@@ -112,6 +118,10 @@ export const API_ROUTES = {
         prefill: (uuid: string) => `/tagihan/${uuid}/documents/prefill`,
         generateSuratPermohonan: (uuid: string) => `/tagihan/${uuid}/documents/surat-permohonan`,
         generateTandaTerima: (uuid: string) => `/tagihan/${uuid}/documents/tanda-terima`,
+        generateBeritaAcara: (uuid: string) => `/tagihan/${uuid}/documents/berita-acara`,
+        generateFormKualitas: (uuid: string) => `/tagihan/${uuid}/documents/form-kualitas`,
+        merge: (uuid: string) => `/tagihan/${uuid}/merge`,
+        ktp: (uuid: string) => `/tagihan/${uuid}/ktp`,
         preview: (uuid: string, docUuid: string) => `/tagihan/${uuid}/documents/${docUuid}/preview`,
         download: (uuid: string, docUuid: string, format: "pdf" | "docx") =>
           `/tagihan/${uuid}/documents/${docUuid}/download/${format}`,
@@ -165,6 +175,7 @@ export const API_ROUTES = {
   },
   reconciliation: {
     list: "/reconciliation",
+    byClient: "/reconciliation/by-client",
     detail: (uuid: string) => `/reconciliation/${uuid}`,
   },
   stockOpname: {

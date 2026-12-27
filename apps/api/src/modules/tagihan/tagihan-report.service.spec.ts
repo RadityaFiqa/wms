@@ -169,6 +169,24 @@ describe('TagihanReportService - downloadOdooReportPdf', () => {
     expect(tempDirs().length).toBe(before);
   });
 
+  it('picks the Odoo template per document for Rebagging/Reproses', async () => {
+    mockedPost.mockResolvedValue(pdfResponse(await buildPdf([{}])));
+    await service.downloadOdooReportPdf({
+      type: 'REBAGGING',
+      warehouseId: 1,
+      documentReferences: [
+        { documentReference: { id: 1, documentNumber: 'OUT/1', pickingTypeCode: 'outgoing' } },
+        { documentReference: { id: 2, documentNumber: 'IN/2', pickingTypeCode: 'incoming' } },
+      ],
+    });
+    expect(
+      mockedPost.mock.calls.map(([, form]) => JSON.parse(String(form.get('data')))[0]),
+    ).toEqual([
+      '/report/pdf/bulog_stock.bulog_picking_operation_template/1',
+      '/report/pdf/stock.report_deliveryslip/2',
+    ]);
+  });
+
   it('retries a failed download and succeeds', async () => {
     const pdf = await buildPdf([{}]);
     mockedPost

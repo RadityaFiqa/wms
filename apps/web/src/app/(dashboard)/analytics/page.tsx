@@ -21,8 +21,10 @@ import {
   Warehouse,
 } from "lucide-react";
 import SummaryCard from "@/components/analytics/SummaryCard";
+import { DateRangePicker } from "@/components/DateRangePicker";
 import ProductFilterSelect from "@/components/analytics/ProductFilterSelect";
 import type { AnalyticsAccount, FlowGranularity, FlowTrendGroup } from "@bulog-wms/schema";
+import { monthStart, toDateString } from "@/lib/calendar";
 import { useAuthStore } from "@/store/auth";
 import { useFlowTrend, useStockInbound, useStockInboundExport } from "@/hooks/useAnalytics";
 import FlowTrendChart from "@/components/analytics/FlowTrendChart";
@@ -33,15 +35,11 @@ import PendingGateSummary from "@/components/analytics/PendingGateSummary";
 import StackMapSection from "@/components/analytics/StackMapSection";
 import { formatGroupNumber, formatGroupValue } from "@/components/analytics/format";
 
-const toDateString = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-const RANGES = [
-  { key: "3", label: "3 bulan terakhir" },
-  { key: "6", label: "6 bulan terakhir" },
-  { key: "12", label: "1 tahun terakhir" },
-  { key: "36", label: "3 tahun terakhir" },
-] as const;
+/** The last year, from the first day of the month */
+const getDefaultRange = () => {
+  const today = toDateString(new Date());
+  return { startDate: monthStart(today, -12), endDate: today };
+};
 
 const GRANULARITIES: { key: FlowGranularity; label: string }[] = [
   { key: "month", label: "Bulanan" },
@@ -76,7 +74,7 @@ export default function AnalyticsPage() {
   const [section, setSection] = useState<SectionKey>("stock");
 
   const [granularity, setGranularity] = useState<FlowGranularity>("month");
-  const [months, setMonths] = useState("12");
+  const [range, setRange] = useState(getDefaultRange);
   const [category, setCategory] = useState("");
   const [productUuid, setProductUuid] = useState("");
   const [account, setAccount] = useState<AnalyticsAccount | "">("");
@@ -90,22 +88,20 @@ export default function AnalyticsPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const { startDate, endDate } = useMemo(() => {
-    const end = new Date();
-    const start = new Date(end);
-    start.setMonth(start.getMonth() - Number(months));
-    start.setDate(1);
-    return { startDate: toDateString(start), endDate: toDateString(end) };
-  }, [months]);
-
-  const { flowTrend, isLoading: trendLoading, error: trendError } = useFlowTrend({
-    startDate,
-    endDate,
-    granularity,
+  const flowFilters = {
     category: category || undefined,
     account: account || undefined,
     productUuid: productUuid || undefined,
+  };
+  const { flowTrend, isLoading: trendLoading, error: trendError } = useFlowTrend({
+    ...range,
+    granularity,
+    ...flowFilters,
   });
+  // The month cards only know the units that moved in the requested range, so they keep
+  // the default range; the request is shared with the chart while nothing is changed
+  const defaultRange = getDefaultRange();
+  const { flowTrend: monthTrend } = useFlowTrend({ ...defaultRange, granularity: "month", ...flowFilters });
   const { stockInbound, isLoading: stockLoading, error: stockError } = useStockInbound();
   const { exportStockInbound } = useStockInboundExport();
   const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
@@ -132,13 +128,14 @@ export default function AnalyticsPage() {
     [flowTrend, category],
   );
 
-  const hasActiveFilter = Boolean(productUuid || category || account || granularity !== "month" || months !== "12");
+  const isDefaultRange = range.startDate === defaultRange.startDate && range.endDate === defaultRange.endDate;
+  const hasActiveFilter = Boolean(productUuid || category || account || granularity !== "month" || !isDefaultRange);
   const resetFilters = () => {
     setProductUuid("");
     setCategory("");
     setAccount("");
     setGranularity("month");
-    setMonths("12");
+    setRange(getDefaultRange());
   };
 
   const groups = flowTrend?.groups ?? [];
@@ -148,8 +145,8 @@ export default function AnalyticsPage() {
 
   /** Card props for this month's incoming or outgoing, main unit first */
   const monthCard = (side: "in" | "out") => {
-    const [main, ...others] = groups;
-    if (!flowTrend) return { value: null };
+    const [main, ...others] = monthTrend?.groups ?? [];
+    if (!monthTrend) return { value: null };
     if (!main) return { value: "0", details: ["Tidak ada pergerakan"] };
     const lastMonth = main.lastMonth[side];
     return {
@@ -172,7 +169,7 @@ export default function AnalyticsPage() {
           <ChartNoAxesCombined className="h-6 w-6" aria-hidden="true" />
         </span>
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Visualization</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Stock Analytics</h1>
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
             Tren barang masuk dan keluar serta asal stok saat ini ·{" "}
             <span className="font-semibold text-blue-600 dark:text-blue-400">{activeWarehouse?.name || "Belum dipilih"}</span>
@@ -328,7 +325,7 @@ export default function AnalyticsPage() {
           </div>
 
           {/* Filters: what to look at (product, commodity, type), then how (period, range) */}
-          <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-100 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-6 dark:border-slate-800 dark:bg-slate-800/30">
+          <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-100 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800/30">
             <div className="space-y-1 sm:col-span-2">
               <label htmlFor="analytics-product-filter" className={labelClass}>Produk</label>
               <ProductFilterSelect
@@ -379,7 +376,7 @@ export default function AnalyticsPage() {
                 <option value="Komersil">Komersil</option>
               </select>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 sm:col-span-2">
               <label htmlFor="analytics-granularity" className={labelClass}>Tampilkan per</label>
               <select
                 id="analytics-granularity"
@@ -392,13 +389,13 @@ export default function AnalyticsPage() {
                 ))}
               </select>
             </div>
-            <div className="space-y-1">
-              <label htmlFor="analytics-range" className={labelClass}>Rentang waktu</label>
-              <select id="analytics-range" value={months} onChange={(e) => setMonths(e.target.value)} className={selectClass}>
-                {RANGES.map((r) => (
-                  <option key={r.key} value={r.key}>{r.label}</option>
-                ))}
-              </select>
+            <div className="space-y-1 sm:col-span-2">
+              <span className={labelClass}>Rentang waktu</span>
+              <DateRangePicker
+                startDate={range.startDate}
+                endDate={range.endDate}
+                onChange={(startDate, endDate) => setRange(startDate ? { startDate, endDate } : getDefaultRange())}
+              />
             </div>
           </div>
 

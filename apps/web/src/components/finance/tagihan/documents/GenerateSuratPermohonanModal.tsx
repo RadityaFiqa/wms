@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { FileSignature, Loader2, Play, AlertCircle } from "lucide-react";
-import { TAGIHAN_EDITABLE_KEYS, TAGIHAN_TEMPLATE_TAGS, canonicalTagihanKey } from "@bulog-wms/schema";
+import { TAGIHAN_TEMPLATE_TAGS, canonicalTagihanKey, parseNumberId, rateForQuantity } from "@bulog-wms/schema";
 import PlaceholderFieldsForm, {
   initialPlaceholderValues,
   type PlaceholderField,
@@ -29,8 +29,8 @@ interface GenerateSuratPermohonanModalProps {
   onClose: () => void;
 }
 
+const NO_KEYS: string[] = [];
 const STEPS = ["Pilih Template", "Isi Data", "Preview"];
-const EDITABLE = TAGIHAN_EDITABLE_KEYS.SURAT_PERMOHONAN;
 const STANDARD = TAGIHAN_TEMPLATE_TAGS.SURAT_PERMOHONAN.standard;
 /** Standard key for a template tag, case-insensitive with aliases (e.g. SDIP -> nomor_sdi) */
 const canonical = (key: string) => canonicalTagihanKey("SURAT_PERMOHONAN", key);
@@ -54,6 +54,7 @@ export function GenerateSuratPermohonanModal({
   const [step, setStep] = useState(0);
   const [templateUuid, setTemplateUuid] = useState("");
   const [values, setValues] = useState<Record<string, any>>({});
+  const [rincianKuantum, setRincianKuantum] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   const { templates, isLoading: templatesLoading } = useTagihanDocumentTemplates(
@@ -72,13 +73,17 @@ export function GenerateSuratPermohonanModal({
     if (!templateUuid && templates.length === 1) setTemplateUuid(templates[0].uuid);
   }, [templates, templateUuid]);
 
+  const editableKeys = prefill?.editableKeys ?? NO_KEYS;
+  const canEditQuantity = editableKeys.includes("kuantum");
+
   // Top-level fields of the template; loop children are filled per row.
   // Field keys stay as the template spells them (e.g. "TANGGAL").
   const fields = useMemo<PlaceholderField[]>(() => {
     if (!template) return [];
-    const topLevel = template.placeholderSchema.filter(
-      (p) => !p.key.includes(".") && !(p.type === "TABLE" && canonical(p.key) === "rincian"),
-    );
+    const topLevel = template.placeholderSchema
+      .filter((p) => !p.key.includes(".") && !(p.type === "TABLE" && canonical(p.key) === "rincian"))
+      // A number input cannot hold Indonesian formatting such as "49.500"
+      .map((p) => (canonical(p.key) === "kuantum" ? { ...p, type: "TEXT" } : p));
     // Nomor surat is always needed as the document number
     return topLevel.some((p) => canonical(p.key) === "nomor_surat") ? topLevel : [NOMOR_SURAT_FIELD, ...topLevel];
   }, [template]);
@@ -88,10 +93,10 @@ export function GenerateSuratPermohonanModal({
       fields
         .filter((f) => {
           const c = canonical(f.key);
-          return c !== null && STANDARD.includes(c) && !EDITABLE.includes(c);
+          return c !== null && STANDARD.includes(c) && !editableKeys.includes(c);
         })
         .map((f) => f.key),
-    [fields],
+    [fields, editableKeys],
   );
 
   useEffect(() => {
@@ -102,9 +107,27 @@ export function GenerateSuratPermohonanModal({
       if (c && prefill.values[c] !== undefined) initial[f.key] = prefill.values[c];
     }
     setValues(initial);
+    setRincianKuantum((prefill.values.rincian ?? []).map((r: any) => r.kuantum));
   }, [prefill, template, fields]);
 
-  const rincian: any[] = Array.isArray(prefill?.values.rincian) ? prefill!.values.rincian : [];
+  // Only the printed quantity changes: amounts stay and the rate follows
+  const rincian: any[] = (prefill?.values.rincian ?? []).map((r: any, i: number) => {
+    const kuantum = rincianKuantum[i] ?? r.kuantum;
+    if (kuantum === r.kuantum) return r;
+    return { ...r, kuantum, biaya: rateForQuantity(parseNumberId(r.jumlah) ?? 0, kuantum) ?? "-" };
+  });
+  const handleValuesChange = (next: Record<string, any>) => {
+    const kuantumField = fields.find((f) => canonical(f.key) === "kuantum");
+    if (canEditQuantity && prefill && kuantumField && next[kuantumField.key] !== values[kuantumField.key]) {
+      const kuantum = next[kuantumField.key];
+      const rate =
+        kuantum === prefill.values.kuantum
+          ? prefill.values.biaya
+          : (rateForQuantity(parseNumberId(prefill.values.total) ?? 0, kuantum) ?? "-");
+      for (const f of fields) if (canonical(f.key) === "biaya") next = { ...next, [f.key]: rate };
+    }
+    setValues(next);
+  };
   const hasRincian = template?.placeholderSchema.some((p) => canonical(p.key) === "rincian") ?? false;
 
   const validate = () => {
@@ -115,6 +138,15 @@ export function GenerateSuratPermohonanModal({
         toast.error(`Field "${f.label}" wajib diisi.`);
         return false;
       }
+      const isEditedQuantity = canonical(f.key) === "kuantum" && v !== prefill?.values.kuantum;
+      if (isEditedQuantity && !(parseNumberId(v)! > 0)) {
+        toast.error(`"${f.label}" harus lebih dari 0, misalnya 49.500 atau 49.500,5.`);
+        return false;
+      }
+    }
+    if (hasRincian && canEditQuantity && rincian.some((r) => r.biaya === "-")) {
+      toast.error("Kuantum rincian harus lebih dari 0, misalnya 49.500 atau 49.500,5.");
+      return false;
     }
     return true;
   };
@@ -128,8 +160,12 @@ export function GenerateSuratPermohonanModal({
       for (const f of fields) {
         if (!lockedKeys.includes(f.key)) payload[f.key] = values[f.key];
       }
-      await generateSuratPermohonan(tagihanUuid, { templateUuid, values: payload });
-      toast.success("Surat Permohonan sedang dibuat. Pantau progresnya di Dokumen Tagihan.", { id: toastId });
+      await generateSuratPermohonan(tagihanUuid, {
+        templateUuid,
+        values: payload,
+        ...(hasRincian && canEditQuantity ? { rincianKuantum } : {}),
+      });
+      toast.success("Surat Permohonan sedang dibuat. Pantau progresnya di Dokumen & Laporan.", { id: toastId });
       onClose();
     } catch (err: any) {
       toast.error(err.response?.data?.message || "Gagal memulai generate dokumen.", { id: toastId });
@@ -203,8 +239,8 @@ export function GenerateSuratPermohonanModal({
                 Belum ada template Surat Permohonan aktif untuk tipe {tagihanType}.
               </p>
               <p>
-                Atur <strong>Penggunaan Tagihan = Surat Permohonan Biaya</strong> pada template di menu Generator
-                Template.
+                Atur <strong>Penggunaan Tagihan = Surat Permohonan Biaya</strong> pada template di menu Document
+                Templates.
               </p>
               {hasPermission("update", "DocumentTemplate") && (
                 <Link href="/document-templates" className="inline-block font-bold text-emerald-700 dark:text-emerald-400 hover:underline">
@@ -254,14 +290,24 @@ export function GenerateSuratPermohonanModal({
           <div className="space-y-4">
             <p className="text-xs text-slate-500">
               Kolom abu-abu dihitung dari data tagihan dan tidak dapat diubah. Kolom lain boleh disesuaikan.
+              {canEditQuantity && " Mengubah kuantum hanya memengaruhi dokumen ini: nominal tetap, tarif menyesuaikan."}
             </p>
             <PlaceholderFieldsForm
               placeholders={fields}
               values={values}
-              onChange={setValues}
+              onChange={handleValuesChange}
               disabledKeys={lockedKeys}
             />
-            {hasRincian && <RincianTable rows={rincian} />}
+            {hasRincian && (
+              <RincianTable
+                rows={rincian}
+                onKuantumChange={
+                  canEditQuantity
+                    ? (index, value) => setRincianKuantum((prev) => prev.map((k, i) => (i === index ? value : k)))
+                    : undefined
+                }
+              />
+            )}
           </div>
         ))}
 
@@ -289,7 +335,13 @@ function formatPreviewValue(v: any) {
   return v === undefined || v === null ? "" : String(v);
 }
 
-function RincianTable({ rows }: { rows: any[] }) {
+function RincianTable({
+  rows,
+  onKuantumChange,
+}: {
+  rows: any[];
+  onKuantumChange?: (index: number, value: string) => void;
+}) {
   return (
     <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
       <div className="px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50 dark:bg-slate-800/40">
@@ -309,7 +361,20 @@ function RincianTable({ rows }: { rows: any[] }) {
           {rows.map((r, i) => (
             <tr key={i}>
               <td className="px-4 py-2">{r.komoditas}</td>
-              <td className="px-4 py-2 text-right">{r.kuantum}</td>
+              <td className="px-4 py-2 text-right">
+                {onKuantumChange ? (
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    aria-label={`Kuantum ${r.komoditas}`}
+                    value={r.kuantum}
+                    onChange={(e) => onKuantumChange(i, e.target.value)}
+                    className="w-28 px-2 py-1 border border-slate-200 dark:border-slate-700 rounded-lg text-right bg-white dark:bg-slate-900"
+                  />
+                ) : (
+                  r.kuantum
+                )}
+              </td>
               <td className="px-4 py-2">{r.satuan}</td>
               <td className="px-4 py-2 text-right">Rp {r.biaya}</td>
               <td className="px-4 py-2 text-right">Rp {r.jumlah}</td>

@@ -8,6 +8,7 @@ import type {
   CreateTagihanInput,
   UpdateTagihanInput,
   CreateMasterTagihanStatusInput,
+  DocumentUsage,
 } from "@bulog-wms/schema";
 
 export function useTagihans(query?: TagihanQueryInput) {
@@ -139,6 +140,20 @@ export function useErpCandidates(query?: {
     isLoading,
     error,
   };
+}
+
+/** Other Tagihan that already contain a document; `exceptTagihanUuid` is the one being edited */
+export function useDocumentUsage(documentUuids: string[], exceptTagihanUuid?: string) {
+  const { activeWarehouse } = useAuthStore();
+  const key =
+    activeWarehouse && documentUuids.length > 0
+      ? `${API_ROUTES.finance.tagihan.documentUsage}?${new URLSearchParams({
+          uuids: documentUuids.join(","),
+          warehouseUuid: activeWarehouse.uuid,
+        })}`
+      : null;
+  const { data } = useSWR<DocumentUsage>(key, (url: string) => api.get(url).then((res) => res.data));
+  return (documentUuid: string) => data?.[documentUuid]?.filter((t) => t.uuid !== exceptTagihanUuid);
 }
 
 export async function createTagihan(payload: CreateTagihanInput) {

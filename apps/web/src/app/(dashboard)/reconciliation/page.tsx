@@ -7,25 +7,33 @@ import {
 } from "@/hooks/useReconciliation";
 import { useWarehouseLocations } from "@/hooks/useInventory";
 import { ProductSearchSelect } from "@/components/ProductSearchSelect";
+import { ClientReconciliationTable } from "@/components/reconciliation/ClientReconciliationTable";
+import { PendingGateOperationsTable } from "@/components/reconciliation/PendingGateOperationsTable";
 import { useAuthStore } from "@/store/auth";
 import { formatSecondaryQty } from "@/lib/quantity";
 import {
   Scale,
   MapPin,
+  Package,
+  Users,
   Info,
   ChevronRight,
   Filter,
   TrendingUp,
   TrendingDown,
-  ExternalLink,
   Search,
 } from "lucide-react";
-import Link from "next/link";
+
+const TABS = [
+  { id: "product", label: "By Product", icon: Package },
+  { id: "client", label: "By Client", icon: Users },
+] as const;
 
 export default function ReconciliationPage() {
   const { activeWarehouse } = useAuthStore();
   const [productId, setProductId] = useState("");
   const [locationId, setLocationId] = useState("");
+  const [activeTab, setActiveTab] = useState<"product" | "client">("product");
   
   const { reconciliationData, isLoading } = useReconciliation({
     productId,
@@ -51,7 +59,7 @@ export default function ReconciliationPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center gap-2">
             <Scale className="h-8 w-8 text-blue-600 shrink-0" />
-            Rekonsiliasi Stok ERP
+            Stock Reconciliation
           </h1>
           <p className="text-slate-500 mt-1 text-sm">
             Pantau perbedaan kuantitas stok antara sistem ERP Odoo dengan muatan
@@ -131,7 +139,30 @@ export default function ReconciliationPage() {
         </div>
       </div>
 
-      {/* Main Grid: Expandable Table Layout */}
+      {/* Tabs */}
+      <div className="flex border-b border-slate-200 dark:border-slate-800 gap-2">
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={activeTab === id}
+            onClick={() => setActiveTab(id)}
+            className={`-mb-px px-4 py-3 font-bold text-sm border-b-2 transition cursor-pointer inline-flex items-center gap-2 ${
+              activeTab === id
+                ? "border-blue-600 text-blue-600"
+                : "border-transparent text-slate-400 dark:text-slate-500 hover:text-slate-650"
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "client" ? (
+        <ClientReconciliationTable productId={productId} locationId={locationId} />
+      ) : (
+      /* Main Grid: Expandable Table Layout */
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden w-full">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse table-layout-fixed">
@@ -316,6 +347,7 @@ export default function ReconciliationPage() {
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }
@@ -516,89 +548,10 @@ function ReconciliationRowDetail({ productUuid }: { productUuid: string }) {
                           colSpan={6}
                           className="bg-slate-50/20 dark:bg-slate-900/10 px-8 py-3"
                         >
-                          <div className="border border-slate-200 dark:border-slate-700/80 rounded-xl overflow-hidden">
-                            <div className="bg-slate-100/50 dark:bg-slate-800/40 px-3 py-1.5 border-b border-slate-200 dark:border-slate-700/80">
-                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                                Pending Gate Operations yang Mempengaruhi Lokasi Ini
-                              </span>
-                            </div>
-                            <table className="w-full text-left border-collapse text-[11px]">
-                              <thead>
-                                <tr className="bg-slate-50/10 border-b border-slate-100 dark:border-slate-700/80 text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-wider">
-                                  <th className="px-4 py-2">Nomor Tiket</th>
-                                  <th className="px-4 py-2 text-center">Tipe</th>
-                                  <th className="px-4 py-2">Client / Partner</th>
-                                  <th className="px-4 py-2">Ref Dokumen (State)</th>
-                                  <th className="px-4 py-2 text-right">Kuantitas</th>
-                                  <th className="px-4 py-2 text-center">Aksi</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                {loc.gateOperations.map((op: any, opIdx: number) => (
-                                  <tr
-                                    key={opIdx}
-                                    className="hover:bg-slate-55/10 dark:hover:bg-slate-800/20 bg-white dark:bg-slate-900/10"
-                                  >
-                                    <td className="px-4 py-2 font-mono font-bold text-slate-800 dark:text-slate-300">
-                                      {op.opNumber}
-                                    </td>
-                                    <td className="px-4 py-2 text-center">
-                                      <span
-                                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${
-                                          op.cardType === "IN"
-                                            ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400"
-                                            : "bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-400"
-                                        }`}
-                                      >
-                                        {op.cardType === "IN" ? "Masuk" : "Keluar"}
-                                      </span>
-                                    </td>
-                                    <td className="px-4 py-2 text-slate-700 dark:text-slate-350">
-                                      {op.clientPartner || "-"}
-                                    </td>
-                                    <td className="px-4 py-2">
-                                      <span className="font-mono text-[9px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200/50 dark:border-slate-700/50">
-                                        {op.documentNumber}
-                                      </span>
-                                      {op.documentState && (
-                                        <span className="ml-1 text-[9px] font-semibold text-amber-600 dark:text-amber-500 uppercase">
-                                          ({op.documentState})
-                                        </span>
-                                      )}
-                                    </td>
-                                    <td
-                                      className={`px-4 py-2 text-right font-bold ${
-                                        op.cardType === "IN"
-                                          ? "text-emerald-600 dark:text-emerald-400"
-                                          : "text-red-655 dark:text-red-400"
-                                      }`}
-                                    >
-                                      <div>
-                                        {op.cardType === "IN" ? "+" : "-"}
-                                        {op.quantity.toLocaleString("id-ID")}{" "}
-                                        <span className="text-slate-400 font-normal text-[9px]">
-                                          {detailData.product.uom}
-                                        </span>
-                                      </div>
-                                      <div className="text-[10px] text-slate-400 dark:text-slate-500 font-normal mt-0.5">
-                                        {op.cardType === "IN" ? "+" : "-"}
-                                        {formatSecondaryQty(op.quantity, detailData.product.uom)}
-                                      </div>
-                                    </td>
-                                    <td className="px-4 py-2 text-center">
-                                      <Link
-                                        href={`/gate-operations/${op.uuid}`}
-                                        className="inline-flex items-center justify-center p-1 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg transition"
-                                        title="Lihat Detail Operasi"
-                                      >
-                                        <ExternalLink className="h-4 w-4" />
-                                      </Link>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
+                          <PendingGateOperationsTable
+                            lines={loc.gateOperations}
+                            uom={detailData.product.uom}
+                          />
                         </td>
                       </tr>
                     )}

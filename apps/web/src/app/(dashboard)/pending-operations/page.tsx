@@ -9,7 +9,6 @@ import { toast } from "sonner";
 import {
   Search,
   RefreshCw,
-  ChevronLeft,
   ChevronRight,
   ChevronDown,
   ChevronUp,
@@ -24,6 +23,7 @@ import {
   Info,
 } from "lucide-react";
 import Link from "next/link";
+import TablePagination from "@/components/TablePagination";
 
 export default function PendingPickupPage() {
   const router = useRouter();
@@ -264,7 +264,7 @@ export default function PendingPickupPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <Clock className="h-8 w-8 text-blue-600 mr-3 animate-pulse" />
-            Pending Operation
+            Pending Operations
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Monitor produk yang masih pending dan buat Gate Operation lanjutan untuk dokumen ERP terkait di gudang:{" "}
@@ -312,10 +312,10 @@ export default function PendingPickupPage() {
           </div>
           <div className="max-w-md">
             <h4 className="text-lg font-bold text-slate-850 dark:text-white">
-              Tidak ada Pending Operation
+              Tidak ada Pending Operations
             </h4>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
-              Tidak ada Pending Operation. Seluruh Document Reference telah selesai diproses.
+              Tidak ada Pending Operations. Seluruh Document Reference telah selesai diproses.
             </p>
           </div>
         </div>
@@ -660,39 +660,7 @@ export default function PendingPickupPage() {
                   <span className="font-bold text-slate-700 dark:text-slate-350">{pagination.total}</span> produk
                 </span>
 
-                <div className="flex items-center space-x-2">
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => handlePageChange(Math.max(1, page - 1))}
-                    className="p-1.5 border border-slate-205 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-                  >
-                    <ChevronLeft className="h-4 w-4 text-slate-605" />
-                  </button>
-                  {Array.from({ length: pagination.totalPages }).map((_, index) => {
-                    const pNum = index + 1;
-                    const isActive = pNum === page;
-                    return (
-                      <button
-                        key={pNum}
-                        onClick={() => handlePageChange(pNum)}
-                        className={`px-3 py-1 text-xs font-bold rounded-lg transition select-none cursor-pointer ${
-                          isActive
-                            ? "bg-blue-600 text-white shadow-sm"
-                            : "border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-850"
-                        }`}
-                      >
-                        {pNum}
-                      </button>
-                    );
-                  })}
-                  <button
-                    disabled={page >= pagination.totalPages}
-                    onClick={() => handlePageChange(page + 1)}
-                    className="p-1.5 border border-slate-205 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-                  >
-                    <ChevronRight className="h-4 w-4 text-slate-605" />
-                  </button>
-                </div>
+                <TablePagination page={page} totalPages={pagination.totalPages} onPageChange={handlePageChange} />
               </div>
             )}
           </div>

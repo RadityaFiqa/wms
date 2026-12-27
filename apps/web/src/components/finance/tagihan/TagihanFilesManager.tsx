@@ -288,6 +288,26 @@ export function TagihanFilesManager({
                       Surat Permohonan
                     </span>
                   )}
+                  {file.fileType === "BERITA_ACARA_RAMPUNG" && (
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-400 border border-teal-200 dark:border-teal-800 shrink-0">
+                      BA Rampung
+                    </span>
+                  )}
+                  {file.fileType === "FORM_KUALITAS" && (
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-400 border border-teal-200 dark:border-teal-800 shrink-0">
+                      Form Kualitas
+                    </span>
+                  )}
+                  {file.fileType === "KTP_BURUH" && (
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-400 border border-teal-200 dark:border-teal-800 shrink-0">
+                      KTP Buruh
+                    </span>
+                  )}
+                  {file.fileType === "MERGED_PDF" && (
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-400 border border-teal-200 dark:border-teal-800 shrink-0">
+                      Berkas Gabungan
+                    </span>
+                  )}
                   {file.fileType === "TANDA_TERIMA" && (
                     <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800 shrink-0">
                       Tanda Terima

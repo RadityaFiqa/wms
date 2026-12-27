@@ -36,6 +36,8 @@ import {
   type CreateMasterTagihanStatusInput,
   GenerateTagihanReportInputSchema,
   type GenerateTagihanReportInput,
+  DocumentUsageQuerySchema,
+  type DocumentUsageQuery,
 } from '@bulog-wms/schema';
 
 @Controller('tagihan')
@@ -69,6 +71,20 @@ export class TagihanController {
     body: CreateMasterTagihanStatusInput,
   ) {
     return this.statusService.create(body);
+  }
+
+  /**
+   * Which Tagihan already contain the given ERP documents or purchase orders.
+   */
+  @Get('document-usage')
+  @CheckPolicies((ability) => ability.can('read', 'Tagihan'))
+  async getDocumentUsage(
+    @Query(new ZodValidationPipe(DocumentUsageQuerySchema)) query: DocumentUsageQuery,
+  ) {
+    return this.tagihanService.getDocumentUsage(
+      this.warehouseContext.getWarehouseId()!,
+      query.uuids,
+    );
   }
 
   /**

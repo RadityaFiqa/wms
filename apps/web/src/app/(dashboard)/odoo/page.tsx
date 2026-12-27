@@ -863,7 +863,7 @@ export default function OdooConfigPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <Settings className="h-8 w-8 text-blue-600 mr-3" />
-            Integrasi ERP Odoo
+            Odoo Integration
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1">
             Konfigurasi dan kelola kredensial akun Odoo ERP yang terhubung ke
@@ -924,7 +924,7 @@ export default function OdooConfigPage() {
       <div>
         <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
           <Settings className="h-8 w-8 text-blue-600 mr-3" />
-          Integrasi ERP Odoo
+          Odoo Integration
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1">
           Kelola multi-kredensial akun Odoo ERP untuk komoditas dan non-komoditas

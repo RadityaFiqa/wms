@@ -12,8 +12,6 @@ import {
   DollarSign,
   CheckCircle2,
   Clock,
-  ChevronRight,
-  ChevronLeft,
   Eye,
   FileText,
   Receipt,
@@ -27,6 +25,7 @@ import { useTagihans, useMasterTagihanStatuses } from "@/hooks/useTagihan";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useAuthStore } from "@/store/auth";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import TablePagination from "@/components/TablePagination";
 
 export default function TagihanListPage() {
   const router = useRouter();
@@ -220,7 +219,7 @@ export default function TagihanListPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <ReceiptText className="h-8 w-8 text-emerald-600 mr-3" />
-            Billing Management
+            Billing
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Kelola tagihan jasa pergudangan, dokumen ERP & Non-Commodity untuk gudang:{" "}
@@ -490,25 +489,7 @@ export default function TagihanListPage() {
               Menampilkan {tagihansData.data.length} dari {tagihansData.meta.total} dokumen Tagihan
             </span>
 
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => handlePageChange(Math.max(1, page - 1))}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600" />
-              </button>
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                {page} / {tagihansData.meta.totalPages || 1}
-              </span>
-              <button
-                disabled={page >= tagihansData.meta.totalPages}
-                onClick={() => handlePageChange(page + 1)}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={tagihansData.meta.totalPages} onPageChange={handlePageChange} />
           </div>
         )}
       </div>

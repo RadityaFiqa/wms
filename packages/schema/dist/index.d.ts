@@ -291,14 +291,15 @@ export declare const CreateGateOperationSchema: z.ZodObject<{
         documentReferenceId?: number | null | undefined;
     }[];
     documentReferenceIds: number[];
-    documentReferenceId?: number | null | undefined;
     clientPartner?: string | null | undefined;
+    documentReferenceId?: number | null | undefined;
     driverPhone?: string | null | undefined;
 }, {
     notes: string;
     cardType: "IN" | "OUT";
     driverName: string;
     licensePlate: string;
+    clientPartner?: string | null | undefined;
     attachmentPaths?: string[] | undefined;
     documentReferenceId?: number | null | undefined;
     products?: {
@@ -309,7 +310,6 @@ export declare const CreateGateOperationSchema: z.ZodObject<{
         documentReferenceId?: number | null | undefined;
     }[] | undefined;
     documentReferenceIds?: number[] | undefined;
-    clientPartner?: string | null | undefined;
     driverPhone?: string | null | undefined;
 }>;
 export type CreateGateOperationInput = z.infer<typeof CreateGateOperationSchema>;
@@ -476,9 +476,6 @@ export declare const GateAllocationSummarySchema: z.ZodObject<{
     allocatedQty: z.ZodNumber;
     remainingQty: z.ZodNumber;
 }, "strip", z.ZodTypeAny, {
-    totalQty: number;
-    allocatedQty: number;
-    remainingQty: number;
     items: {
         productId: number;
         productName: string;
@@ -493,10 +490,10 @@ export declare const GateAllocationSummarySchema: z.ZodObject<{
             documentNumber: string;
         }[];
     }[];
+    totalQty: number;
+    allocatedQty: number;
+    remainingQty: number;
 }, {
-    totalQty: number;
-    allocatedQty: number;
-    remainingQty: number;
     items: {
         productId: number;
         productName: string;
@@ -511,6 +508,9 @@ export declare const GateAllocationSummarySchema: z.ZodObject<{
             documentNumber: string;
         }[];
     }[];
+    totalQty: number;
+    allocatedQty: number;
+    remainingQty: number;
 }>;
 export type GateAllocationSummary = z.infer<typeof GateAllocationSummarySchema>;
 export declare const ErpDocumentReferenceQuerySchema: z.ZodObject<{
@@ -1040,14 +1040,14 @@ export declare const CreateDocumentTemplateSchema: z.ZodObject<{
     description: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     isActive: z.ZodDefault<z.ZodOptional<z.ZodBoolean>>;
 } & {
-    tagihanPurpose: z.ZodOptional<z.ZodEffects<z.ZodNullable<z.ZodEnum<["SURAT_PERMOHONAN", "TANDA_TERIMA"]>>, "SURAT_PERMOHONAN" | "TANDA_TERIMA" | null, unknown>>;
+    tagihanPurpose: z.ZodOptional<z.ZodEffects<z.ZodNullable<z.ZodEnum<["SURAT_PERMOHONAN", "TANDA_TERIMA", "BERITA_ACARA_RAMPUNG", "FORM_KUALITAS"]>>, "SURAT_PERMOHONAN" | "TANDA_TERIMA" | "BERITA_ACARA_RAMPUNG" | "FORM_KUALITAS" | null, unknown>>;
     tagihanType: z.ZodOptional<z.ZodEffects<z.ZodNullable<z.ZodEnum<["LOADING", "UNLOADING", "REBAGGING", "REPROSES", "OVERSTAPEL"]>>, "LOADING" | "UNLOADING" | "REBAGGING" | "REPROSES" | "OVERSTAPEL" | null, unknown>>;
 }, "strip", z.ZodTypeAny, {
     code: string;
     name: string;
     isActive: boolean;
     categoryId: string | number;
-    tagihanPurpose?: "SURAT_PERMOHONAN" | "TANDA_TERIMA" | null | undefined;
+    tagihanPurpose?: "SURAT_PERMOHONAN" | "TANDA_TERIMA" | "BERITA_ACARA_RAMPUNG" | "FORM_KUALITAS" | null | undefined;
     tagihanType?: "LOADING" | "UNLOADING" | "REBAGGING" | "REPROSES" | "OVERSTAPEL" | null | undefined;
     description?: string | null | undefined;
 }, {
@@ -1065,12 +1065,12 @@ export declare const UpdateDocumentTemplateSchema: z.ZodObject<{
     description: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     isActive: z.ZodBoolean;
 } & {
-    tagihanPurpose: z.ZodOptional<z.ZodEffects<z.ZodNullable<z.ZodEnum<["SURAT_PERMOHONAN", "TANDA_TERIMA"]>>, "SURAT_PERMOHONAN" | "TANDA_TERIMA" | null, unknown>>;
+    tagihanPurpose: z.ZodOptional<z.ZodEffects<z.ZodNullable<z.ZodEnum<["SURAT_PERMOHONAN", "TANDA_TERIMA", "BERITA_ACARA_RAMPUNG", "FORM_KUALITAS"]>>, "SURAT_PERMOHONAN" | "TANDA_TERIMA" | "BERITA_ACARA_RAMPUNG" | "FORM_KUALITAS" | null, unknown>>;
     tagihanType: z.ZodOptional<z.ZodEffects<z.ZodNullable<z.ZodEnum<["LOADING", "UNLOADING", "REBAGGING", "REPROSES", "OVERSTAPEL"]>>, "LOADING" | "UNLOADING" | "REBAGGING" | "REPROSES" | "OVERSTAPEL" | null, unknown>>;
 }, "strip", z.ZodTypeAny, {
     name: string;
     isActive: boolean;
-    tagihanPurpose?: "SURAT_PERMOHONAN" | "TANDA_TERIMA" | null | undefined;
+    tagihanPurpose?: "SURAT_PERMOHONAN" | "TANDA_TERIMA" | "BERITA_ACARA_RAMPUNG" | "FORM_KUALITAS" | null | undefined;
     tagihanType?: "LOADING" | "UNLOADING" | "REBAGGING" | "REPROSES" | "OVERSTAPEL" | null | undefined;
     description?: string | null | undefined;
 }, {
@@ -1384,6 +1384,21 @@ export declare const TagihanSummaryItemInputSchema: z.ZodObject<{
     subtotal?: number | undefined;
 }>;
 export type TagihanSummaryItemInput = z.infer<typeof TagihanSummaryItemInputSchema>;
+/** One billed part of a Rebagging/Reproses Tagihan, e.g. Unloading, Reproses, Loading */
+export declare const TagihanCostComponentInputSchema: z.ZodObject<{
+    name: z.ZodString;
+    quantity: z.ZodNumber;
+    costPerUnit: z.ZodNumber;
+}, "strip", z.ZodTypeAny, {
+    name: string;
+    quantity: number;
+    costPerUnit: number;
+}, {
+    name: string;
+    quantity: number;
+    costPerUnit: number;
+}>;
+export type TagihanCostComponentInput = z.infer<typeof TagihanCostComponentInputSchema>;
 export declare const CreateTagihanSchema: z.ZodObject<{
     documentNumber: z.ZodString;
     type: z.ZodEnum<["LOADING", "UNLOADING", "REBAGGING", "REPROSES", "OVERSTAPEL"]>;
@@ -1470,7 +1485,7 @@ export declare const UpdateTagihanSchema: z.ZodObject<{
     documentNumber: z.ZodOptional<z.ZodString>;
     type: z.ZodOptional<z.ZodEnum<["LOADING", "UNLOADING", "REBAGGING", "REPROSES", "OVERSTAPEL"]>>;
     statusUuid: z.ZodNullable<z.ZodOptional<z.ZodString>>;
-    tagihanDate: z.ZodOptional<z.ZodString>;
+    tagihanDate: z.ZodOptional<z.ZodEffects<z.ZodString, string, string>>;
     notes: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     erpDocumentUuids: z.ZodOptional<z.ZodArray<z.ZodString, "many">>;
     nonCommodityDocumentUuids: z.ZodOptional<z.ZodArray<z.ZodString, "many">>;
@@ -1506,6 +1521,20 @@ export declare const UpdateTagihanSchema: z.ZodObject<{
         costPerUnit?: number | undefined;
         subtotal?: number | undefined;
     }>, "many">>;
+    excludedItemUuids: z.ZodOptional<z.ZodArray<z.ZodString, "many">>;
+    costComponents: z.ZodOptional<z.ZodArray<z.ZodObject<{
+        name: z.ZodString;
+        quantity: z.ZodNumber;
+        costPerUnit: z.ZodNumber;
+    }, "strip", z.ZodTypeAny, {
+        name: string;
+        quantity: number;
+        costPerUnit: number;
+    }, {
+        name: string;
+        quantity: number;
+        costPerUnit: number;
+    }>, "many">>;
 }, "strip", z.ZodTypeAny, {
     type?: "LOADING" | "UNLOADING" | "REBAGGING" | "REPROSES" | "OVERSTAPEL" | undefined;
     notes?: string | null | undefined;
@@ -1526,6 +1555,12 @@ export declare const UpdateTagihanSchema: z.ZodObject<{
         costPerUnit: number;
         subtotal: number;
     }[] | undefined;
+    excludedItemUuids?: string[] | undefined;
+    costComponents?: {
+        name: string;
+        quantity: number;
+        costPerUnit: number;
+    }[] | undefined;
 }, {
     type?: "LOADING" | "UNLOADING" | "REBAGGING" | "REPROSES" | "OVERSTAPEL" | undefined;
     notes?: string | null | undefined;
@@ -1545,6 +1580,12 @@ export declare const UpdateTagihanSchema: z.ZodObject<{
         quantity?: number | undefined;
         costPerUnit?: number | undefined;
         subtotal?: number | undefined;
+    }[] | undefined;
+    excludedItemUuids?: string[] | undefined;
+    costComponents?: {
+        name: string;
+        quantity: number;
+        costPerUnit: number;
     }[] | undefined;
 }>;
 export type UpdateTagihanInput = z.infer<typeof UpdateTagihanSchema>;
@@ -1705,4 +1746,6 @@ export interface BuruhResponse {
     createdAt: string;
     updatedAt: string;
 }
+export * from "./gate-quick-edit";
+export * from "./reconciliation";
 //# sourceMappingURL=index.d.ts.map

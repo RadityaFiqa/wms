@@ -3,12 +3,19 @@ import type { TagihanType } from "./index";
 
 // Tagihan Document Generation (Surat Permohonan / Tanda Terima)
 
-export const TagihanDocumentPurposeEnum = z.enum(["SURAT_PERMOHONAN", "TANDA_TERIMA"]);
+export const TagihanDocumentPurposeEnum = z.enum([
+  "SURAT_PERMOHONAN",
+  "TANDA_TERIMA",
+  "BERITA_ACARA_RAMPUNG",
+  "FORM_KUALITAS",
+]);
 export type TagihanDocumentPurpose = z.infer<typeof TagihanDocumentPurposeEnum>;
 
 export const TAGIHAN_PURPOSE_LABELS: Record<TagihanDocumentPurpose, string> = {
   SURAT_PERMOHONAN: "Surat Permohonan Biaya",
   TANDA_TERIMA: "Tanda Terima Upah Buruh",
+  BERITA_ACARA_RAMPUNG: "Berita Acara Rampung",
+  FORM_KUALITAS: "Form Analisa Kualitas Beras",
 };
 
 // Local copy avoids a runtime circular import with index.ts; the check below
@@ -21,6 +28,19 @@ const _tagihanTypesInSync: [MissingTagihanTypes] extends [never]
     : false
   : false = true;
 void _tagihanTypesInSync;
+
+/**
+ * Rebagging and Reproses pair OUT (input) with IN (result) documents, so they
+ * support excluding items, splitting costs and editing the printed quantity.
+ */
+export function isReprocessTagihanType(type?: string | null): boolean {
+  return type === "REBAGGING" || type === "REPROSES";
+}
+
+/** Whole rupiah, so the parts always add up to the Tagihan total */
+export function costComponentSubtotal(quantity: number, costPerUnit: number): number {
+  return toRupiahInteger((Number(quantity) || 0) * (Number(costPerUnit) || 0));
+}
 
 // Multipart forms send "" for an unselected option; treat it as "not set"
 const emptyToNull = (v: unknown) => (v === "" ? null : v);
@@ -62,6 +82,16 @@ export function toRupiahInteger(value: number): number {
 /** 2268000 -> "2.268.000" */
 export function formatNumberId(value: number, maximumFractionDigits = 0): string {
   return new Intl.NumberFormat("id-ID", { maximumFractionDigits }).format(Number(value) || 0);
+}
+
+/**
+ * Parse an Indonesian number ("49.500,5" -> 49500.5). Returns null for anything
+ * ambiguous, such as a dot that is not a thousands separator ("49500.5").
+ */
+export function parseNumberId(value: unknown): number | null {
+  const text = String(value === null || value === undefined ? "" : value).trim();
+  if (!/^(\d{1,3}(\.\d{3})+|\d+)(,\d+)?$/.test(text)) return null;
+  return Number(text.replace(/\./g, "").replace(",", "."));
 }
 
 /** 2268000 -> "Rp 2.268.000" */
@@ -364,6 +394,57 @@ export const TAGIHAN_TEMPLATE_TAGS: Record<TagihanDocumentPurpose, TagihanTempla
       "mandor",
     ],
   },
+  BERITA_ACARA_RAMPUNG: {
+    required: ["nomor_ba", "nomor_mo", "rincian", "rincian.jenis"],
+    standard: [
+      "judul",
+      "nomor_ba",
+      "kegiatan",
+      "hari",
+      "tanggal_kata",
+      "bulan",
+      "tahun_kata",
+      "tanggal_angka",
+      "nomor_mo",
+      "kemasan_sebelum",
+      "kemasan_setelah",
+      "komoditas",
+      "rincian",
+      "rincian.no",
+      "rincian.gudang",
+      "rincian.jenis",
+      "rincian.jumlah_sebelum",
+      "rincian.kuantum_sebelum",
+      "rincian.jumlah_setelah",
+      "rincian.kuantum_setelah",
+      "kanwil",
+      "pemimpin",
+      "kota",
+      "tanggal_ttd",
+    ],
+  },
+  FORM_KUALITAS: {
+    required: ["tanggal", "komoditi", "kadar_air_1", "kadar_air_2", "kadar_air_3", "butir_patah"],
+    standard: [
+      "nomor",
+      "tahun",
+      "tanggal",
+      "lokasi",
+      "komoditi",
+      "netto",
+      "kemasan_jahitan",
+      "hama",
+      "bau",
+      "bahan_kimia",
+      "dedak",
+      "kadar_air_1",
+      "kadar_air_2",
+      "kadar_air_3",
+      "kadar_air_rerata",
+      "butir_patah",
+      "petugas",
+    ],
+  },
 };
 
 /**
@@ -378,6 +459,8 @@ export const TAGIHAN_TEMPLATE_KEY_ALIASES: Record<TagihanDocumentPurpose, Record
     nominal: "total",
   },
   TANDA_TERIMA: {},
+  BERITA_ACARA_RAMPUNG: {},
+  FORM_KUALITAS: {},
 };
 
 const contains = (list: string[], key: string) => list.indexOf(key) !== -1;
@@ -498,7 +581,36 @@ export const TAGIHAN_EDITABLE_KEYS: Record<TagihanDocumentPurpose, string[]> = {
   // nomor_mo is prefilled from the ERP documents but stays editable in case refFax is empty
   SURAT_PERMOHONAN: ["nomor_surat", "nomor_mo", "tanggal_surat", "periode", "komoditas"],
   TANDA_TERIMA: ["judul", "nama_gudang", "kanwil", "tanggal", "kota", "tanggal_ttd", "kepala_gudang"],
+  // These two have their own typed forms instead of free key/value edits
+  BERITA_ACARA_RAMPUNG: [],
+  FORM_KUALITAS: [],
 };
+
+/** Documents that print the billed quantity and its rate */
+export type QuantityPurpose = "SURAT_PERMOHONAN" | "TANDA_TERIMA";
+
+/** Printed quantity key; editable for Rebagging/Reproses only */
+export const TAGIHAN_QUANTITY_KEY: Record<QuantityPurpose, string> = {
+  SURAT_PERMOHONAN: "kuantum",
+  TANDA_TERIMA: "tonase",
+};
+
+/** Rate key recomputed from the unchanged amount when the quantity is edited */
+export const TAGIHAN_RATE_KEY: Record<QuantityPurpose, string> = {
+  SURAT_PERMOHONAN: "biaya",
+  TANDA_TERIMA: "upah_per_kg",
+};
+
+export function editableTagihanKeys(purpose: QuantityPurpose, type?: string | null): string[] {
+  const keys = TAGIHAN_EDITABLE_KEYS[purpose];
+  return isReprocessTagihanType(type) ? keys.concat(TAGIHAN_QUANTITY_KEY[purpose]) : keys;
+}
+
+/** Formatted rate for an edited quantity, or null when the quantity is invalid */
+export function rateForQuantity(amount: number, quantity: unknown): string | null {
+  const parsed = parseNumberId(quantity);
+  return parsed !== null && parsed > 0 ? formatNumberId(amount / parsed, 2) : null;
+}
 
 // ---------------------------------------------------------------------------
 // Response types
@@ -531,6 +643,21 @@ export interface TagihanDocumentPrefill {
   totalPayment?: number;
   workers?: TagihanDocumentWorker[];
   defaultRemainderBuruhUuid?: string | null;
+  /** Cost components, one Tanda Terima column each; empty when the Tagihan is not split */
+  components?: TagihanDocumentComponent[];
+  /** Berita Acara Rampung only */
+  beritaAcara?: BeritaAcaraFields;
+  /** Form Kualitas only: one entry per receiving document */
+  forms?: FormKualitasPrefill[];
+}
+
+export interface TagihanDocumentComponent {
+  uuid: string;
+  name: string;
+  /** Formatted for display, e.g. "50.000" */
+  kuantum: string;
+  upahPerKg: string;
+  amount: number;
 }
 
 export type TagihanGenerationStatus = "PROCESSING" | "GENERATED" | "FAILED";
@@ -548,6 +675,8 @@ export interface TagihanGeneratedDocumentItem {
   template: { name: string; version: number } | null;
   generator: { name: string } | null;
   files: Array<{ uuid: string; fileName: string; mimeType: string }>;
+  /** Receiving document of a Form Kualitas */
+  documentReferenceUuid: string | null;
 }
 
 export const GenerateSuratPermohonanSchema = z.object({
@@ -562,18 +691,26 @@ export const GenerateSuratPermohonanSchema = z.object({
         ),
       { message: "Nomor surat wajib diisi", path: ["nomor_surat"] },
     ),
+  // Printed quantity per rincian row, in row order (Rebagging/Reproses only)
+  rincianKuantum: z.array(z.string()).optional(),
 });
 export type GenerateSuratPermohonanInput = z.infer<typeof GenerateSuratPermohonanSchema>;
 
 export const TandaTerimaRecipientSchema = z.object({
   buruhUuid: z.string().uuid(),
   amount: z.number().int("Nominal harus bilangan bulat").nonnegative("Nominal tidak boleh negatif"),
+  // Share of each cost component, in componentUuids order; adds up to amount
+  componentAmounts: z.array(z.number().int().nonnegative()).optional(),
 });
 export type TandaTerimaRecipientInput = z.infer<typeof TandaTerimaRecipientSchema>;
 
 export const GenerateTandaTerimaSchema = z
   .object({
     templateUuid: z.string().uuid().optional(),
+    // Columns of a Tagihan split into cost components
+    componentUuids: z.array(z.string().uuid()).optional(),
+    // Printed quantity per component, in the same order
+    componentKuantum: z.array(z.string()).optional(),
     recipients: z.array(TandaTerimaRecipientSchema).min(1, "Pilih minimal 1 buruh"),
     remainderBuruhUuid: z.string().uuid(),
     values: z.record(z.any()).optional().default({}),
@@ -592,3 +729,236 @@ export const GenerateTandaTerimaSchema = z
     }
   });
 export type GenerateTandaTerimaInput = z.infer<typeof GenerateTandaTerimaSchema>;
+
+// ---------------------------------------------------------------------------
+// Dates and percentages typed into the reprocess forms
+// ---------------------------------------------------------------------------
+
+const HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+
+const titleWords = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+
+/** Calendar date of an instant in the given zone, as "YYYY-MM-DD" for date inputs */
+export function toIsoDateIn(date: Date | string, timeZone?: string): string {
+  const { day, month, year } = datePartsIn(toDate(date), timeZone);
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+function parseIsoDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  // Rejects dates that roll over, such as 31 February
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? { day, month, year, weekday: date.getUTCDay() }
+    : null;
+}
+
+/** "2026-08-21" -> Jumat / Dua Puluh Satu / Agustus / Dua Ribu Dua Puluh Enam / 21-08-2026 */
+export function spellIsoDate(value: string) {
+  const d = parseIsoDate(value);
+  if (!d) throw new Error("Tanggal tidak valid.");
+  return {
+    hari: HARI[d.weekday],
+    tanggal: titleWords(terbilang(d.day)),
+    bulan: BULAN[d.month - 1],
+    tahun: titleWords(terbilang(d.year)),
+    angka: `${pad2(d.day)}-${pad2(d.month)}-${d.year}`,
+    lengkap: `${d.day} ${BULAN[d.month - 1]} ${d.year}`,
+    tahunAngka: String(d.year),
+  };
+}
+
+/** Percentage with a comma or dot as decimal separator; null when it is not 0-100 */
+export function parsePercentId(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d{1,3}([.,]\d{1,3})?$/.test(text)) return null;
+  const parsed = Number(text.replace(",", "."));
+  return parsed <= 100 ? parsed : null;
+}
+
+/** Mean of the moisture readings; "" until all of them are filled in */
+export function averagePercentId(values: string[]): string {
+  const parsed = values.map(parsePercentId);
+  if (parsed.length === 0 || parsed.some((v) => v === null)) return "";
+  const sum = parsed.reduce((a: number, b) => a + (b as number), 0);
+  return formatNumberId(sum / parsed.length, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Berita Acara Rampung (Rebagging / Reproses)
+// ---------------------------------------------------------------------------
+
+const IsoDateSchema = z.string().refine((v) => parseIsoDate(v) !== null, "Tanggal tidak valid");
+const shortText = z.string().trim().max(200);
+const optionalNumber = z
+  .string()
+  .trim()
+  .refine((v) => v === "" || parseNumberId(v) !== null, "Gunakan format angka Indonesia, misalnya 4.401");
+
+export const BeritaAcaraRowSchema = z.object({
+  gudang: shortText,
+  jenis: shortText.min(1, "Jenis wajib diisi"),
+  jumlahSebelum: optionalNumber,
+  /** Pack size in Kg */
+  kemasanSebelum: optionalNumber,
+  kuantumSebelum: optionalNumber,
+  jumlahSetelah: optionalNumber,
+  kemasanSetelah: optionalNumber,
+  kuantumSetelah: optionalNumber,
+});
+export type BeritaAcaraRow = z.infer<typeof BeritaAcaraRowSchema>;
+
+export const BeritaAcaraFieldsSchema = z.object({
+  nomorBa: shortText.min(1, "Nomor berita acara wajib diisi"),
+  tanggal: IsoDateSchema,
+  nomorMo: shortText.min(1, "Nomor MO wajib diisi"),
+  komoditas: shortText.min(1, "Komoditas wajib diisi"),
+  rincian: z.array(BeritaAcaraRowSchema).min(1, "Rincian minimal satu baris").max(50),
+  kanwil: shortText,
+  pemimpin: shortText,
+  kota: shortText,
+  /** Without a day, space is left to write it by hand */
+  tanggalTtd: shortText,
+});
+export type BeritaAcaraFields = z.infer<typeof BeritaAcaraFieldsSchema>;
+
+export const GenerateBeritaAcaraSchema = BeritaAcaraFieldsSchema.extend({
+  templateUuid: z.string().uuid().optional(),
+});
+export type GenerateBeritaAcaraInput = z.infer<typeof GenerateBeritaAcaraSchema>;
+
+// ---------------------------------------------------------------------------
+// Form Analisa Kualitas Beras, one per receiving document
+// ---------------------------------------------------------------------------
+
+/** Inspection answers; left empty they print as a choice to circle by hand */
+export const KUALITAS_CHOICES = [
+  { key: "kemasanJahitan", tag: "kemasan_jahitan", label: "Kemasan baik dan terjahit sempurna", options: ["Sesuai", "Tidak"], blank: "Sesuai / Tidak" },
+  { key: "hama", tag: "hama", label: "Hama/penyakit", options: ["Ya", "Tidak"], blank: "Ya/Tidak" },
+  { key: "bau", tag: "bau", label: "Bau busuk/asing", options: ["Ya", "Tidak"], blank: "Ya/Tidak" },
+  { key: "bahanKimia", tag: "bahan_kimia", label: "Bahan kimia", options: ["Ada", "Tidak"], blank: "Ada/Tidak" },
+  { key: "dedak", tag: "dedak", label: "Dedak/katul", options: ["Ada", "Tidak"], blank: "Ada/Tidak" },
+] as const;
+
+const optionalPercent = z
+  .string()
+  .trim()
+  .refine((v) => v === "" || parsePercentId(v) !== null, "Isi persentase 0-100, misalnya 13,5");
+
+export const FormKualitasFieldsSchema = z.object({
+  nomor: shortText,
+  tanggal: IsoDateSchema,
+  lokasi: shortText,
+  komoditi: z.string().trim().min(1, "Jenis komoditi wajib diisi").max(500),
+  netto: shortText,
+  petugas: shortText,
+  kemasanJahitan: z.enum(["", "Sesuai", "Tidak"]),
+  hama: z.enum(["", "Ya", "Tidak"]),
+  bau: z.enum(["", "Ya", "Tidak"]),
+  bahanKimia: z.enum(["", "Ada", "Tidak"]),
+  dedak: z.enum(["", "Ada", "Tidak"]),
+  kadarAir1: optionalPercent,
+  kadarAir2: optionalPercent,
+  kadarAir3: optionalPercent,
+  butirPatah: optionalPercent,
+});
+export type FormKualitasFields = z.infer<typeof FormKualitasFieldsSchema>;
+
+export interface FormKualitasPrefill {
+  documentReferenceUuid: string;
+  documentNumber: string;
+  fields: FormKualitasFields;
+}
+
+export const GenerateFormKualitasSchema = z.object({
+  templateUuid: z.string().uuid().optional(),
+  forms: z
+    .array(FormKualitasFieldsSchema.extend({ documentReferenceUuid: z.string().uuid() }))
+    .min(1, "Pilih minimal satu dokumen penerimaan")
+    .max(100)
+    .refine((forms) => !hasDuplicates(forms.map((f) => f.documentReferenceUuid)), "Dokumen penerimaan tidak boleh ganda"),
+});
+export type GenerateFormKualitasInput = z.infer<typeof GenerateFormKualitasSchema>;
+
+// ---------------------------------------------------------------------------
+// Merging the documents of a Tagihan into one PDF
+// ---------------------------------------------------------------------------
+
+export const TagihanMergeOrderSchema = z
+  .array(z.object({ key: z.string().min(1).max(100), included: z.boolean() }))
+  .max(1000);
+export type TagihanMergeOrder = z.infer<typeof TagihanMergeOrderSchema>;
+
+export const MergeTagihanDocumentsSchema = z.object({
+  items: TagihanMergeOrderSchema.refine((items) => items.some((i) => i.included), "Pilih minimal satu dokumen"),
+});
+export type MergeTagihanDocumentsInput = z.infer<typeof MergeTagihanDocumentsSchema>;
+
+export interface TagihanMergeItem {
+  /** Stable across regeneration, so a saved order keeps working */
+  key: string;
+  title: string;
+  detail: string | null;
+  included: boolean;
+}
+
+export interface TagihanMergedFile {
+  uuid: string;
+  fileName: string;
+  generatedAt: string;
+  downloadUrl: string;
+  /** A source document was made or replaced after this merge */
+  isOutdated: boolean;
+}
+
+export interface TagihanMergeState {
+  items: TagihanMergeItem[];
+  /** Item keys in the standard order, to undo manual ordering */
+  defaultOrder: string[];
+  /** Documents that would be part of the merge but do not exist yet */
+  missing: string[];
+  /** Attachments that cannot be put in a PDF */
+  unsupported: string[];
+  merged: TagihanMergedFile | null;
+}
+
+// ---------------------------------------------------------------------------
+// ID cards of the workers on the Tanda Terima
+// ---------------------------------------------------------------------------
+
+export interface TagihanKtpState {
+  /** The cards follow the newest finished Tanda Terima */
+  hasTandaTerima: boolean;
+  photoCount: number;
+  /** Names of workers without an ID card photo */
+  withoutPhoto: string[];
+  /** Names of workers whose photo format cannot be put in a PDF */
+  unsupportedPhoto: string[];
+  /** Outdated when the workers, their order or their photos have changed */
+  file: TagihanMergedFile | null;
+}
+
+// ---------------------------------------------------------------------------
+// Documents already used by a Tagihan
+// ---------------------------------------------------------------------------
+
+export const DocumentUsageQuerySchema = z.object({
+  /** Comma-separated uuids of ERP documents and/or purchase orders */
+  uuids: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(z.string().uuid()).min(1).max(100)),
+});
+export type DocumentUsageQuery = z.infer<typeof DocumentUsageQuerySchema>;
+
+export interface DocumentTagihan {
+  uuid: string;
+  documentNumber: string;
+  type: string;
+}
+
+/** Tagihan per document uuid; documents without one are left out */
+export type DocumentUsage = Record<string, DocumentTagihan[]>;

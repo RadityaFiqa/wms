@@ -178,7 +178,7 @@ export default function DocumentPlaceholdersPage() {
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
               <Sliders className="h-7 w-7 text-blue-600 mr-2.5" />
-              Placeholder Variables: {template?.name}
+              Template Placeholders: {template?.name}
             </h1>
             <p className="text-slate-500 dark:text-slate-400 text-xs mt-1">
               Ubah tipe data dan konfigurasi visual untuk setiap placeholder variable yang terdeteksi pada template Word.

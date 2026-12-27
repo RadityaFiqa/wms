@@ -402,6 +402,7 @@ model DocumentReference {
   gateOperationLinks      GateOperationDocumentReference[]
   operationProducts       GateOperationProduct[]
   tagihanLinks            TagihanDocumentReference[]
+  generatedDocuments      DocumentGenerated[]
 
   @@index([warehouseId])
   @@index([uuid])
@@ -423,6 +424,7 @@ model DocumentReferenceItem {
   createdAt           DateTime                @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime                @updatedAt @db.Timestamptz(3)
   documentReference   DocumentReference       @relation(fields: [documentReferenceId], references: [id], onDelete: Cascade)
+  tagihanExclusions   TagihanExcludedItem[]
 
   @@index([documentReferenceId])
 }
@@ -667,6 +669,8 @@ model DocumentGenerated {
   // Set when generated from a Tagihan (Surat Permohonan / Tanda Terima)
   tagihanId         Int?
   tagihanPurpose    TagihanDocumentPurpose?
+  // Receiving document a Form Kualitas belongs to
+  documentReferenceId Int?
   progress          Int              @default(0)
   stage             String?
   // Exact values / payment allocation used, kept for history
@@ -679,8 +683,10 @@ model DocumentGenerated {
   category          DocumentCategory @relation(fields: [categoryId], references: [id])
   generator         User             @relation(fields: [generatedBy], references: [id])
   tagihan           Tagihan?         @relation(fields: [tagihanId], references: [id], onDelete: SetNull)
+  documentReference DocumentReference? @relation(fields: [documentReferenceId], references: [id], onDelete: SetNull)
   tagihanFiles      TagihanFile[]
 
+  @@index([documentReferenceId])
   @@index([templateId])
   @@index([categoryId])
   @@index([documentNumber])
@@ -946,6 +952,8 @@ enum TagihanType {
 enum TagihanDocumentPurpose {
   SURAT_PERMOHONAN
   TANDA_TERIMA
+  BERITA_ACARA_RAMPUNG
+  FORM_KUALITAS
 }
 
 model MasterTagihanStatus {
@@ -986,6 +994,11 @@ model Tagihan {
   files                  TagihanFile[]
   reportJobs             TagihanReportJob[]
   generatedDocuments     DocumentGenerated[]
+  excludedItems          TagihanExcludedItem[]
+  costComponents         TagihanCostComponent[]
+
+  // Order and selection of the merged PDF: [{ key, included }]
+  mergeOrder             Json?
 
   @@index([warehouseId])
   @@index([uuid])
@@ -1064,6 +1077,42 @@ model TagihanSummary {
   @@map("TagihanSummary")
 }
 
+/// ERP item left out of a Rebagging/Reproses Tagihan (e.g. by-product, empty sacks)
+model TagihanExcludedItem {
+  id                      Int                   @id @default(autoincrement())
+  uuid                    String                @unique @default(uuid())
+  tagihanId               Int
+  documentReferenceItemId Int
+  createdAt               DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime              @updatedAt @db.Timestamptz(3)
+
+  tagihan                 Tagihan               @relation(fields: [tagihanId], references: [id], onDelete: Cascade)
+  documentReferenceItem   DocumentReferenceItem @relation(fields: [documentReferenceItemId], references: [id], onDelete: Cascade)
+
+  @@unique([tagihanId, documentReferenceItemId])
+  @@index([documentReferenceItemId])
+  @@map("TagihanExcludedItem")
+}
+
+/// Cost split of a Rebagging/Reproses Tagihan; when present it defines totalAmount
+model TagihanCostComponent {
+  id                 Int                 @id @default(autoincrement())
+  uuid               String              @unique @default(uuid())
+  tagihanId          Int
+  name               String
+  quantity           Float               @default(0)
+  costPerUnit        Float               @default(0)
+  subtotal           Float               @default(0)
+  sortOrder          Int                 @default(0)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  tagihan            Tagihan             @relation(fields: [tagihanId], references: [id], onDelete: Cascade)
+
+  @@index([tagihanId, sortOrder])
+  @@map("TagihanCostComponent")
+}
+
 model TagihanFile {
   id           Int                @id @default(autoincrement())
   uuid         String             @unique @default(uuid())
@@ -1080,6 +1129,8 @@ model TagihanFile {
   uploadedAt   DateTime           @default(now()) @db.Timestamptz(3)
   // Generation that produced this attachment (Surat Permohonan / Tanda Terima)
   documentGeneratedId Int?
+  // Pages per ERP document in a merged Odoo report: [{ documentReferenceId, pageCount }]
+  parts        Json?
 
   tagihan      Tagihan            @relation(fields: [tagihanId], references: [id], onDelete: Cascade)
   uploadedBy   User?              @relation(fields: [uploadedById], references: [id], onDelete: SetNull)

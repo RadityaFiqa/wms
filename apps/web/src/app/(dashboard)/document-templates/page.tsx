@@ -27,6 +27,7 @@ import {
   type TagihanDocumentPurpose,
   type TemplateTagCheckResult,
 } from "@bulog-wms/schema";
+import TablePagination from "@/components/TablePagination";
 
 interface TagihanUsage {
   tagihanPurpose: TagihanDocumentPurpose | "";
@@ -290,7 +291,7 @@ export default function DocumentTemplatesPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <FileText className="h-8 w-8 text-blue-600 mr-3" />
-            Template Dokumen
+            Document Templates
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Kelola template Microsoft Word (.docx) beserta variabel placeholder dan assembly dokumen.
@@ -493,26 +494,11 @@ export default function DocumentTemplatesPage() {
 
         {/* Pagination */}
         {pagination.totalPages > 1 && (
-          <div className="px-6 py-4 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 text-xs">
+          <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 text-xs">
             <span className="text-slate-500">
               Menampilkan Halaman {pagination.page} dari {pagination.totalPages}
             </span>
-            <div className="flex space-x-1.5">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
-              >
-                Sebelumnya
-              </button>
-              <button
-                disabled={page === pagination.totalPages}
-                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-                className="px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
-              >
-                Selanjutnya
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={pagination.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

@@ -10,7 +10,6 @@ import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 import {
   Search,
-  ChevronLeft,
   ChevronRight,
   ChevronDown,
   MapPin,
@@ -32,6 +31,7 @@ import type {
   SecondaryUnit,
 } from "@bulog-wms/schema";
 import { formatDecimal, formatQty } from "@/components/analytics/format";
+import TablePagination from "@/components/TablePagination";
 
 /** Big unit for a secondary unit: Kg → Ton, L → KL */
 const SECONDARY_BIG_UNIT: Record<SecondaryUnit, string> = { Kg: "Ton", L: "KL" };
@@ -116,7 +116,7 @@ export default function InventoryPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-4 sm:space-y-0">
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight dark:text-slate-100">
-            Status Persediaan
+            Stock Overview
           </h1>
           <p className="text-slate-500 mt-1 text-sm dark:text-slate-400">
             Data stok barang termutakhir yang disinkronisasi dari ERP Odoo untuk
@@ -343,7 +343,7 @@ export default function InventoryPage() {
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <Box className="h-10 w-10 text-slate-300 dark:text-slate-600" />
                       <span>
-                        Tidak ada data persediaan ditemukan. Silakan lakukan sinkronisasi data melalui halaman Pengaturan Odoo.
+                        Tidak ada data persediaan ditemukan. Silakan lakukan sinkronisasi data melalui halaman Odoo Integration.
                       </span>
                     </div>
                   </td>
@@ -373,25 +373,7 @@ export default function InventoryPage() {
               {inventoryData.meta.total} produk
             </span>
 
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/60"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-              </button>
-              <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                {page} / {inventoryData.meta.totalPages || 1}
-              </span>
-              <button
-                disabled={page >= inventoryData.meta.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/60"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={inventoryData.meta.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

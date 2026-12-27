@@ -22,17 +22,13 @@ import {
   formatDateInTimezone,
 } from '@/core/utils/date';
 import { getReconciledStockForQuants } from '@/core/utils/stock-reconciliation';
+import {
+  QTY_EPSILON,
+  isSameUom,
+  roundQty,
+} from '@/modules/gate/gate-document-assignment.utils';
 import * as fs from 'fs';
 import * as path from 'path';
-
-const QTY_EPSILON = 1e-6;
-
-/** Round float quantities to avoid drift when splitting/merging cargo lines. */
-const roundQty = (value: number) => Math.round(value * 1e6) / 1e6;
-
-/** UoMs match when equal (case/space-insensitive) or when either side is unknown. */
-const isSameUom = (a?: string | null, b?: string | null) =>
-  !a || !b || a.trim().toLowerCase() === b.trim().toLowerCase();
 
 @Injectable()
 export class GateService {
@@ -130,18 +126,16 @@ export class GateService {
     const todayStr = formatDateInTimezone(today, timezone);
     const [year, month, day] = todayStr.split('-');
 
-    const start = getLocalStartOfDay(todayStr, timezone);
-    const end = getLocalEndOfDay(todayStr, timezone);
-
+    // Continue from the highest number issued for this date. The operation date
+    // is editable, so createdAt does not tell which numbers are taken.
     const lastOp = await tx.gateOperation.findFirst({
       where: {
-        cardType,
-        createdAt: {
-          gte: start,
-          lte: end,
+        opNumber: {
+          startsWith: `${cardType}-`,
+          endsWith: `/${day}/${month}/${year}`,
         },
       },
-      orderBy: { id: 'desc' },
+      orderBy: { opNumber: 'desc' },
       select: { opNumber: true },
     });
 
@@ -1497,6 +1491,9 @@ export class GateService {
       }
 
       const gateOperation = cargoItem.gateOperation;
+      if (gateOperation.warehouseId !== this.warehouseContext.getWarehouseId()) {
+        throw new NotFoundException('Barang muatan tidak ditemukan');
+      }
       if (
         gateOperation.status === 'VERIFIED' ||
         gateOperation.status === 'CANCELED'
@@ -1509,7 +1506,7 @@ export class GateService {
       const targetQuantity =
         quantity !== undefined ? quantity : cargoItem.quantity;
 
-      if (targetQuantity <= 0) {
+      if (!Number.isFinite(targetQuantity) || targetQuantity <= 0) {
         throw new BadRequestException('Quantity harus lebih besar dari 0');
       }
 
@@ -1529,7 +1526,10 @@ export class GateService {
         gateOperation.cardType,
         cargoItem.inventoryId,
         targetQuantity,
-        quantId,
+        // A quantity-only edit keeps the stack; check it when more is taken
+        quantId === undefined && targetQuantity > cargoItem.quantity
+          ? cargoItem.quantId
+          : quantId,
         locationId,
         gateOperation.id,
       );
@@ -3177,6 +3177,7 @@ export class GateService {
             'GATE_OPERATION_CARGO_ADD',
             'GATE_OPERATION_CARGO_UPDATE',
             'GATE_OPERATION_CARGO_DELETE',
+            'GATE_OPERATION_UPDATE',
             'GATE_OPERATION_NOTES_ATTACHMENTS_UPDATE',
           ],
         },

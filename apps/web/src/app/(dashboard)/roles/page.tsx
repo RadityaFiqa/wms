@@ -16,7 +16,7 @@ export default function RoleManagementPage() {
   useEffect(() => {
     if (user && user.role !== "SUPER_ADMIN") {
       router.push("/");
-      toast.error("Anda tidak memiliki akses ke halaman Hak Akses & Role.");
+      toast.error("Anda tidak memiliki akses ke halaman Roles & Permissions.");
     }
   }, [user, router]);
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -82,7 +82,7 @@ export default function RoleManagementPage() {
       {/* Header */}
       <div>
         <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">
-          Hak Akses & Role
+          Roles & Permissions
         </h1>
         <p className="text-slate-500 mt-1">
           Konfigurasi pembagian hak akses (*Permission*) untuk setiap peran

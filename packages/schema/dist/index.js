@@ -26,7 +26,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TagihanSummaryItemInputSchema = exports.TagihanManualDocumentInputSchema = exports.UpdateMasterTagihanStatusSchema = exports.CreateMasterTagihanStatusSchema = exports.MasterTagihanStatusSchema = exports.TagihanTypeEnum = exports.BulkRejectSchema = exports.BulkApproveSchema = exports.PreviewDocumentSchema = exports.GenerateDocumentSchema = exports.UpdatePlaceholdersSchema = exports.PlaceholderItemSchema = exports.PlaceholderColumnSchema = exports.UpdateAssemblySchema = exports.AssemblyItemSchema = exports.UpdateDocumentTemplateSchema = exports.CreateDocumentTemplateSchema = exports.UpdateKartuTumpukanSourceSchema = exports.StackCardQuerySchema = exports.UpdateStackCardSchema = exports.ImportStackCardSchema = exports.StackCardRowSchema = exports.SignDocumentSchema = exports.CreateManualDocumentSchema = exports.UpdateSignatureTemplateSchema = exports.CreateSignatureTemplateSchema = exports.UpdateDocumentCategorySchema = exports.CreateDocumentCategorySchema = exports.UpdateWarehouseSchema = exports.CreateWarehouseSchema = exports.PendingPickupQuerySchema = exports.ErpDocumentReferenceQuerySchema = exports.GateAllocationSummarySchema = exports.GateAllocationSummaryItemSchema = exports.AttachDocumentReferenceSchema = exports.CreateGateVerificationSchema = exports.CreateGateOperationSchema = exports.GateOperationProductSchema = exports.VerificationStatusEnum = exports.CardTypeEnum = exports.PurchaseOrderQuerySchema = exports.UpdateOdooAccountSchema = exports.CreateOdooAccountSchema = exports.CreateRoleSchema = exports.UpdateUserSchema = exports.CreateUserSchema = exports.ChangePasswordSchema = exports.ResetPasswordSchema = exports.ForgotPasswordSchema = exports.LoginSchema = void 0;
-exports.MoveBuruhSchema = exports.BuruhQuerySchema = exports.UpdateBuruhSchema = exports.CreateBuruhSchema = exports.TagihanReportStageEnum = exports.TagihanReportJobStatusEnum = exports.GenerateTagihanReportInputSchema = exports.TagihanReportTypeEnum = exports.TagihanQuerySchema = exports.UpdateTagihanSchema = exports.CreateTagihanSchema = void 0;
+exports.MoveBuruhSchema = exports.BuruhQuerySchema = exports.UpdateBuruhSchema = exports.CreateBuruhSchema = exports.TagihanReportStageEnum = exports.TagihanReportJobStatusEnum = exports.GenerateTagihanReportInputSchema = exports.TagihanReportTypeEnum = exports.TagihanQuerySchema = exports.UpdateTagihanSchema = exports.CreateTagihanSchema = exports.TagihanCostComponentInputSchema = void 0;
 exports.validateTagihanTypeRules = validateTagihanTypeRules;
 exports.getSecondaryQty = getSecondaryQty;
 exports.getSecondaryUnit = getSecondaryUnit;
@@ -467,6 +467,12 @@ exports.TagihanSummaryItemInputSchema = zod_1.z.object({
     costPerUnit: zod_1.z.number().nonnegative("Tarif per unit tidak boleh negatif").default(0),
     subtotal: zod_1.z.number().nonnegative("Subtotal tidak boleh negatif").optional().default(0),
 });
+/** One billed part of a Rebagging/Reproses Tagihan, e.g. Unloading, Reproses, Loading */
+exports.TagihanCostComponentInputSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(1, "Nama bagian biaya wajib diisi").max(100),
+    quantity: zod_1.z.number().nonnegative("Kuantum bagian tidak boleh negatif"),
+    costPerUnit: zod_1.z.number().nonnegative("Tarif bagian tidak boleh negatif"),
+});
 exports.CreateTagihanSchema = zod_1.z.object({
     documentNumber: zod_1.z.string().min(1, "Nomor Dokumen / SDI wajib diisi"),
     type: exports.TagihanTypeEnum,
@@ -482,15 +488,21 @@ exports.CreateTagihanSchema = zod_1.z.object({
     summaries: zod_1.z.array(exports.TagihanSummaryItemInputSchema).optional().default([]),
 });
 exports.UpdateTagihanSchema = zod_1.z.object({
-    documentNumber: zod_1.z.string().min(1, "Nomor Dokumen / SDI wajib diisi").optional(),
+    documentNumber: zod_1.z.string().trim().min(1, "Nomor Dokumen / SDI wajib diisi").optional(),
     type: exports.TagihanTypeEnum.optional(),
     statusUuid: zod_1.z.string().optional().nullable(),
-    tagihanDate: zod_1.z.string().optional(),
+    tagihanDate: zod_1.z
+        .string()
+        .refine(function (v) { return !isNaN(new Date(v).getTime()); }, "Tanggal tagihan tidak valid")
+        .optional(),
     notes: zod_1.z.string().optional().nullable(),
     erpDocumentUuids: zod_1.z.array(zod_1.z.string()).optional(),
     nonCommodityDocumentUuids: zod_1.z.array(zod_1.z.string()).optional(),
     manualDocuments: zod_1.z.array(exports.TagihanManualDocumentInputSchema).optional(),
     summaries: zod_1.z.array(exports.TagihanSummaryItemInputSchema).optional(),
+    // Rebagging/Reproses only: ERP items left out of the bill, and the cost split
+    excludedItemUuids: zod_1.z.array(zod_1.z.string()).optional(),
+    costComponents: zod_1.z.array(exports.TagihanCostComponentInputSchema).optional(),
 });
 exports.TagihanQuerySchema = zod_1.z.object({
     search: zod_1.z.string().optional(),
@@ -747,3 +759,5 @@ exports.BuruhQuerySchema = zod_1.z.object({
 exports.MoveBuruhSchema = zod_1.z.object({
     direction: zod_1.z.enum(["up", "down"]),
 });
+__exportStar(require("./gate-quick-edit"), exports);
+__exportStar(require("./reconciliation"), exports);

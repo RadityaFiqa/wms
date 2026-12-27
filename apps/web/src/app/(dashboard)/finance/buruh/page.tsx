@@ -7,8 +7,6 @@ import {
   UserPlus,
   Edit2,
   Trash2,
-  ChevronLeft,
-  ChevronRight,
   ImageOff,
   IdCard,
   X,
@@ -28,6 +26,7 @@ import {
   deleteBuruh,
   type BuruhFormValues,
 } from "@/hooks/useBuruh";
+import TablePagination from "@/components/TablePagination";
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const ACCEPTED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -104,7 +103,7 @@ export default function BuruhManagementPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
-            Labor Management
+            Labor Data
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1">
             Data buruh gudang dan foto KTP untuk pembuatan tanda terima upah. Urutan di tabel ini
@@ -319,25 +318,7 @@ export default function BuruhManagementPage() {
             <span className="text-xs text-slate-500 font-semibold">
               Menampilkan {rows.length} dari {pagination.total} buruh
             </span>
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-              </button>
-              <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                {page} / {pagination.totalPages}
-              </span>
-              <button
-                disabled={page >= pagination.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={pagination.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

@@ -27,13 +27,18 @@ import {
   CreateGateOperationSchema,
   CreateGateVerificationSchema,
   AttachDocumentReferenceSchema,
+  AssignGateDocumentSchema,
+  UpdateGateOperationDetailsSchema,
 } from '@bulog-wms/schema';
 import type {
   CreateGateOperationInput,
   CreateGateVerificationInput,
   AttachDocumentReferenceInput,
+  AssignGateDocumentInput,
+  UpdateGateOperationDetailsInput,
 } from '@bulog-wms/schema';
 import { GateService } from './gate.service';
+import { GateQuickEditService } from './gate-quick-edit.service';
 
 @Controller('gate-operations')
 @UseGuards(JwtAuthGuard, WarehouseGuard, PoliciesGuard)
@@ -41,7 +46,19 @@ import { GateService } from './gate.service';
 export class GateOperationController {
   private readonly logger = new Logger(GateOperationController.name);
 
-  constructor(private readonly service: GateService) {}
+  constructor(
+    private readonly service: GateService,
+    private readonly quickEditService: GateQuickEditService,
+  ) {}
+
+  private assertAdmin(req: any) {
+    const role = req.user?.role?.name;
+    if (role !== 'SUPER_ADMIN' && role !== 'WAREHOUSE_ADMIN') {
+      throw new ForbiddenException(
+        'Hanya Admin yang dapat mengubah gate operation.',
+      );
+    }
+  }
 
   @Post()
   @CheckPolicies((ability) => ability.can('create', 'GateOperation'))
@@ -99,6 +116,68 @@ export class GateOperationController {
       );
     }
     return this.service.getClientHistory(warehouseId, clientPartner);
+  }
+
+  @Post('document-assignments/preview')
+  @CheckPolicies((ability) => ability.can('update', 'GateOperation'))
+  async previewDocumentAssignment(
+    @Body(new ZodValidationPipe(AssignGateDocumentSchema))
+    body: AssignGateDocumentInput,
+    @Req() req: any,
+  ) {
+    this.assertAdmin(req);
+    return this.quickEditService.previewDocumentAssignment(body);
+  }
+
+  @Post('document-assignments')
+  @CheckPolicies((ability) => ability.can('update', 'GateOperation'))
+  @AuditLogAction('GATE_OPERATION_ASSIGN_REFERENCES')
+  async assignDocument(
+    @Body(new ZodValidationPipe(AssignGateDocumentSchema))
+    body: AssignGateDocumentInput,
+    @Req() req: any,
+  ) {
+    this.assertAdmin(req);
+    const result = await this.quickEditService.assignDocument(body);
+    req.auditDetails = {
+      documentNumber: result.document.documentNumber,
+      operations: result.lines
+        .filter((l) => l.assignedQty > 0)
+        .map(({ operationUuid, opNumber, assignedQty }) => ({
+          operationUuid,
+          opNumber,
+          assignedQty,
+        })),
+    };
+    return result;
+  }
+
+  @Delete('cargo/:cargoUuid/document-reference')
+  @CheckPolicies((ability) => ability.can('update', 'GateOperation'))
+  @AuditLogAction('GATE_OPERATION_UNASSIGN_REFERENCE')
+  async unassignDocument(
+    @Param('cargoUuid') cargoUuid: string,
+    @Req() req: any,
+  ) {
+    this.assertAdmin(req);
+    const result = await this.quickEditService.unassignDocument(cargoUuid);
+    req.auditDetails = result;
+    return result;
+  }
+
+  @Put(':uuid')
+  @CheckPolicies((ability) => ability.can('update', 'GateOperation'))
+  @AuditLogAction('GATE_OPERATION_UPDATE')
+  async updateDetails(
+    @Param('uuid') uuid: string,
+    @Body(new ZodValidationPipe(UpdateGateOperationDetailsSchema))
+    body: UpdateGateOperationDetailsInput,
+    @Req() req: any,
+  ) {
+    this.assertAdmin(req);
+    const result = await this.quickEditService.updateDetails(uuid, body);
+    req.auditDetails = { operationUuid: uuid, ...result };
+    return result;
   }
 
   @Post(':uuid/cargo')

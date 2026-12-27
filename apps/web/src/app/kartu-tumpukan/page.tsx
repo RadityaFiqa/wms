@@ -27,8 +27,6 @@ import {
   Printer,
   FileSpreadsheet,
   Loader2,
-  ChevronLeft,
-  ChevronRight,
   Info,
   LogIn,
   LayoutDashboard,
@@ -38,6 +36,7 @@ import {
   Calculator,
   StickyNote,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 // Print formatters follow the official Kartu Tumpukan sheet: dd/mm/yyyy dates
 // and "1,744" style numbers
@@ -648,7 +647,7 @@ function KartuTumpukanContent() {
 
           {/* Table Footer / Pagination (Hidden on Print) */}
           {sortedStackCards.length > 0 && (
-            <div className="bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between print:hidden">
+            <div className="bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 print:hidden">
               <span className="text-xs font-semibold text-slate-500">
                 Menampilkan{" "}
                 <span className="text-slate-800 dark:text-slate-250">
@@ -666,25 +665,7 @@ function KartuTumpukanContent() {
               </span>
 
               <div className="flex items-center space-x-2">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => setPage(page - 1)}
-                  className="p-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-750 disabled:opacity-40 disabled:hover:bg-white cursor-pointer transition text-xs"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-350">
-                  Halaman {page} dari {totalPages}
-                </span>
-
-                <button
-                  disabled={page >= totalPages}
-                  onClick={() => setPage(page + 1)}
-                  className="p-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-750 disabled:opacity-40 disabled:hover:bg-white cursor-pointer transition text-xs"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+                <TablePagination page={page} totalPages={totalPages} onPageChange={setPage} />
 
                 <select
                   value={limit}

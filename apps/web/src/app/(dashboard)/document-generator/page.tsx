@@ -383,7 +383,7 @@ export default function DocumentGeneratorPage() {
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
               <Play className="h-6 w-6 text-blue-600 mr-2.5" />
-              Generate Dokumen Baru
+              Generate Document
             </h1>
             <p className="text-slate-500 dark:text-slate-400 text-xs mt-1">
               Pilih template untuk membuat form input dinamis, lalu render menjadi dokumen PDF/Word.
@@ -699,7 +699,7 @@ export default function DocumentGeneratorPage() {
               href="/document-generator/history"
               className="text-xs font-bold text-blue-650 hover:text-blue-600 underline"
             >
-              Lihat Seluruh Riwayat Dokumen
+              Lihat Seluruh Document History
             </Link>
           </div>
         </div>

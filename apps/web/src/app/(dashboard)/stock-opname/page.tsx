@@ -16,13 +16,13 @@ import {
   Download,
   Calendar,
   Layers,
-  ChevronLeft,
   ChevronRight,
   ChevronDown,
   RefreshCw,
   Trash2,
   User,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 interface OpnameRow {
   uuid: string;
@@ -465,25 +465,7 @@ export default function StockOpnameListPage() {
               {stockOpnameData.total} data opname
             </span>
 
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600" />
-              </button>
-              <span className="text-sm font-bold text-slate-700">
-                {page} / {stockOpnameData.totalPages}
-              </span>
-              <button
-                disabled={page >= stockOpnameData.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={stockOpnameData.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

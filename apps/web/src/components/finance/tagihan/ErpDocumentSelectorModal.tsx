@@ -9,14 +9,14 @@ import {
   FileCheck2,
   Calendar,
   Layers,
-  ChevronLeft,
-  ChevronRight,
   Filter,
 } from "lucide-react";
-import { useErpCandidates } from "@/hooks/useTagihan";
+import { useDocumentUsage, useErpCandidates } from "@/hooks/useTagihan";
 import { useDebounce } from "@/hooks/useDebounce";
 import { validateTagihanTypeRules, type TagihanType } from "@bulog-wms/schema";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import TablePagination from "@/components/TablePagination";
+import { UsedInTagihanBadge } from "@/components/finance/tagihan/UsedInTagihanBadge";
 
 interface ErpDocumentSelectorModalProps {
   isOpen: boolean;
@@ -24,6 +24,8 @@ interface ErpDocumentSelectorModalProps {
   onSelect: (docs: any[]) => void;
   tagihanType: TagihanType;
   alreadySelectedDocs: any[];
+  /** Tagihan being edited; its own documents are not marked as used */
+  currentTagihanUuid?: string;
 }
 
 export function ErpDocumentSelectorModal({
@@ -32,6 +34,7 @@ export function ErpDocumentSelectorModal({
   onSelect,
   tagihanType,
   alreadySelectedDocs,
+  currentTagihanUuid,
 }: ErpDocumentSelectorModalProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearch = useDebounce(searchTerm, 350);
@@ -76,6 +79,8 @@ export function ErpDocumentSelectorModal({
 
   const candidates = candidatesData?.data || [];
   const meta = candidatesData?.meta || { total: 0, totalPages: 1 };
+
+  const usedIn = useDocumentUsage(isOpen ? candidates.map((c: any) => c.uuid) : [], currentTagihanUuid);
 
   // Calculate page selection states for Select All
   const pageSelectedCount = useMemo(() => {
@@ -433,6 +438,7 @@ export function ErpDocumentSelectorModal({
                           Komoditas: {itemsSummary}
                         </p>
                       )}
+                      <UsedInTagihanBadge tagihans={usedIn(doc.uuid)} />
                     </div>
                   </div>
                 );
@@ -442,26 +448,8 @@ export function ErpDocumentSelectorModal({
         </div>
 
         {/* Modal Footer with Pagination and Confirm */}
-        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850/80 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage(Math.max(1, page - 1))}
-              className="p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold">
-              Halaman {page} / {meta.totalPages || 1}
-            </span>
-            <button
-              disabled={page >= meta.totalPages}
-              onClick={() => setPage(page + 1)}
-              className="p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850/80 flex flex-wrap items-center justify-between gap-4">
+          <TablePagination page={page} totalPages={meta.totalPages} onPageChange={setPage} />
 
           <div className="flex items-center gap-2">
             <button

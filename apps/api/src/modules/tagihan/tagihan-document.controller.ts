@@ -27,10 +27,14 @@ import {
   type GenerateSuratPermohonanInput,
   GenerateTandaTerimaSchema,
   type GenerateTandaTerimaInput,
+  GenerateBeritaAcaraSchema,
+  type GenerateBeritaAcaraInput,
+  GenerateFormKualitasSchema,
+  type GenerateFormKualitasInput,
 } from '@bulog-wms/schema';
 
 /**
- * Surat Permohonan & Tanda Terima generation for a Tagihan. Guarded by
+ * Document generation for a Tagihan. Guarded by
  * Tagihan permissions so Finance can use it without DocumentGenerated rights.
  */
 @Controller('tagihan/:uuid/documents')
@@ -112,6 +116,30 @@ export class TagihanDocumentController {
       req.user.id,
       this.timeZone(),
     );
+  }
+
+  @Post('berita-acara')
+  @CheckPolicies((ability) => ability.can('update', 'Tagihan'))
+  @AuditLogAction('TAGIHAN_BERITA_ACARA_GENERATE')
+  async generateBeritaAcara(
+    @Req() req: any,
+    @Param('uuid') uuid: string,
+    @Body(new ZodValidationPipe(GenerateBeritaAcaraSchema))
+    body: GenerateBeritaAcaraInput,
+  ) {
+    return this.service.generateBeritaAcara(this.warehouseId(), uuid, body, req.user.id);
+  }
+
+  @Post('form-kualitas')
+  @CheckPolicies((ability) => ability.can('update', 'Tagihan'))
+  @AuditLogAction('TAGIHAN_FORM_KUALITAS_GENERATE')
+  async generateFormKualitas(
+    @Req() req: any,
+    @Param('uuid') uuid: string,
+    @Body(new ZodValidationPipe(GenerateFormKualitasSchema))
+    body: GenerateFormKualitasInput,
+  ) {
+    return this.service.generateFormKualitas(this.warehouseId(), uuid, body, req.user.id);
   }
 
   @Get(':docUuid/preview')

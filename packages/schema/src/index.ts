@@ -577,6 +577,16 @@ export type TagihanSummaryItemInput = z.infer<
   typeof TagihanSummaryItemInputSchema
 >;
 
+/** One billed part of a Rebagging/Reproses Tagihan, e.g. Unloading, Reproses, Loading */
+export const TagihanCostComponentInputSchema = z.object({
+  name: z.string().trim().min(1, "Nama bagian biaya wajib diisi").max(100),
+  quantity: z.number().nonnegative("Kuantum bagian tidak boleh negatif"),
+  costPerUnit: z.number().nonnegative("Tarif bagian tidak boleh negatif"),
+});
+export type TagihanCostComponentInput = z.infer<
+  typeof TagihanCostComponentInputSchema
+>;
+
 export const CreateTagihanSchema = z.object({
   documentNumber: z.string().min(1, "Nomor Dokumen / SDI wajib diisi"),
   type: TagihanTypeEnum,
@@ -594,15 +604,21 @@ export const CreateTagihanSchema = z.object({
 export type CreateTagihanInput = z.infer<typeof CreateTagihanSchema>;
 
 export const UpdateTagihanSchema = z.object({
-  documentNumber: z.string().min(1, "Nomor Dokumen / SDI wajib diisi").optional(),
+  documentNumber: z.string().trim().min(1, "Nomor Dokumen / SDI wajib diisi").optional(),
   type: TagihanTypeEnum.optional(),
   statusUuid: z.string().optional().nullable(),
-  tagihanDate: z.string().optional(),
+  tagihanDate: z
+    .string()
+    .refine((v) => !isNaN(new Date(v).getTime()), "Tanggal tagihan tidak valid")
+    .optional(),
   notes: z.string().optional().nullable(),
   erpDocumentUuids: z.array(z.string()).optional(),
   nonCommodityDocumentUuids: z.array(z.string()).optional(),
   manualDocuments: z.array(TagihanManualDocumentInputSchema).optional(),
   summaries: z.array(TagihanSummaryItemInputSchema).optional(),
+  // Rebagging/Reproses only: ERP items left out of the bill, and the cost split
+  excludedItemUuids: z.array(z.string()).optional(),
+  costComponents: z.array(TagihanCostComponentInputSchema).optional(),
 });
 export type UpdateTagihanInput = z.infer<typeof UpdateTagihanSchema>;
 
@@ -926,3 +942,5 @@ export interface BuruhResponse {
   createdAt: string;
   updatedAt: string;
 }
+export * from "./gate-quick-edit";
+export * from "./reconciliation";

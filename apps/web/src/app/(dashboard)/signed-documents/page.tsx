@@ -177,7 +177,7 @@ export default function SignedDocumentsPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <FileCheck className="h-8 w-8 text-blue-600 mr-3" />
-            Dokumen Digital
+            Signed Documents
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Daftar seluruh dokumen ERP dan Manual yang telah ditandatangani
@@ -200,7 +200,7 @@ export default function SignedDocumentsPage() {
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
         <div className="flex items-center text-sm font-bold text-slate-700 dark:text-slate-350 pb-2 border-b border-slate-100 dark:border-slate-800">
           <Filter className="h-4.5 w-4.5 mr-2 text-blue-500" />
-          Filter Dokumen Digital
+          Filter Signed Documents
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-4">

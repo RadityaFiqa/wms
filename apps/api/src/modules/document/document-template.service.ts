@@ -7,6 +7,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
 import {
+  TAGIHAN_PURPOSE_LABELS,
   checkTagihanTemplateTags,
   type CreateDocumentTemplateInput,
   type UpdateDocumentTemplateInput,
@@ -17,6 +18,7 @@ import {
   type TemplateTagCheckResult,
 } from '@bulog-wms/schema';
 import type { Prisma } from '@prisma/client';
+import { templatePlaceholderKeys } from '@/modules/document/template-placeholder-keys';
 import PizZip = require('pizzip');
 import Docxtemplater = require('docxtemplater');
 
@@ -395,11 +397,11 @@ export class DocumentTemplateService {
     placeholders: Array<{ key: string }> | null,
   ): TemplateTagCheckResult | null {
     if (!purpose) return null;
-    const keys = (placeholders || []).map((p) => p.key);
+    const keys = templatePlaceholderKeys(placeholders);
     const result = checkTagihanTemplateTags(purpose, keys);
     if (!result.isValid) {
       throw new BadRequestException(
-        `Template Tanda Terima belum memiliki tag wajib: ${result.missingRequired
+        `Template ${TAGIHAN_PURPOSE_LABELS[purpose]} belum memiliki tag wajib: ${result.missingRequired
           .map((k) => `{${k}}`)
           .join(', ')}`,
       );

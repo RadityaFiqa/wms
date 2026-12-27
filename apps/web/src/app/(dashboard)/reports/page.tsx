@@ -200,7 +200,7 @@ export default function ReportsPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center gap-2">
             <BarChart3 className="h-8 w-8 text-blue-600 shrink-0" />
-            Laporan Mutasi Persediaan
+            Stock Move. Report
           </h1>
           <p className="text-slate-500 mt-1 text-sm">
             Pantau pergerakan stok awal, stok masuk, keluar, dan stok akhir

@@ -270,7 +270,7 @@ export default function SignDocumentPage() {
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
               <FileSignature className="h-6 w-6 text-blue-600 mr-2" />
-              Workspace Tanda Tangan Digital
+              Sign Document
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[500px]">
               Menandatangani:{" "}

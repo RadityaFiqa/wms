@@ -155,7 +155,7 @@ export default function ErpDocumentDetailPage() {
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 dark:text-slate-105 tracking-tight flex items-center">
               <FileText className="h-6 w-6 text-blue-600 mr-2 shrink-0" />
-              Detail Dokumen ERP
+              ERP Document Details
             </h1>
             <p className="text-slate-500 dark:text-slate-400 text-xs mt-0.5 font-mono">
               {documentDetail.documentNumber}

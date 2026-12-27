@@ -263,7 +263,7 @@ function ProfileContent() {
       {/* Header */}
       <div>
         <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">
-          Profil & Keamanan
+          Profile & Security
         </h1>
         <p className="text-slate-500 mt-1">
           Kelola data profil dan ganti kata sandi WMS Anda.

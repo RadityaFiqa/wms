@@ -3,9 +3,37 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  Prisma,
+  type GateOperation,
+  type GateOperationProduct,
+} from '@prisma/client';
+import type {
+  ClientReconciliation,
+  GateTicket,
+  PendingGateLine,
+} from '@bulog-wms/schema';
 import { PrismaService } from '@/core/prisma/prisma.service';
 import { PENDING_GATE_PRODUCT_WHERE } from '@/core/utils/stock-reconciliation';
+import {
+  type ClientEntry,
+  groupByClient,
+} from '@/modules/inventory/client-reconciliation.utils';
+
+const TICKET_SELECT = {
+  uuid: true,
+  opNumber: true,
+  status: true,
+  clientPartner: true,
+  createdAt: true,
+} satisfies Prisma.GateOperationSelect;
+
+type PendingGateOperation = GateOperation & {
+  documentReference: { documentNumber: string } | null;
+};
+type PendingGateProduct = Pick<GateOperationProduct, 'uuid' | 'quantity'> & {
+  documentReference: { documentNumber: string; state: string } | null;
+};
 
 const ACTIVE_GATE_OPERATION = {
   status: { notIn: ['CANCELED', 'REJECTED'] },
@@ -16,6 +44,10 @@ const ACTIVE_GATE_OPERATION = {
 const LINKED_TO_ACTIVE_GATE_OPERATION = {
   gateOperationLinks: { some: { gateOperation: ACTIVE_GATE_OPERATION } },
 } satisfies Prisma.DocumentReferenceWhereInput;
+
+type DoneDocument = Awaited<
+  ReturnType<ReconciliationService['findDoneDocuments']>
+>[number];
 
 type DocMoveLine = {
   inventoryId: number;
@@ -102,6 +134,138 @@ export class ReconciliationService {
     }
 
     return result;
+  }
+
+  private toPendingLine(
+    op: PendingGateOperation,
+    product: PendingGateProduct,
+  ): PendingGateLine {
+    return {
+      uuid: op.uuid,
+      cargoUuid: product.uuid,
+      status: op.status,
+      opNumber: op.opNumber,
+      cardType: op.cardType,
+      driverName: op.driverName,
+      licensePlate: op.licensePlate,
+      clientPartner: op.clientPartner || '-',
+      createdAt: op.createdAt,
+      quantity: product.quantity,
+      // The document of this line itself; a line without one still counts
+      // against the primary document of the operation
+      documentNumber: product.documentReference?.documentNumber ?? null,
+      documentState: product.documentReference?.state ?? null,
+      primaryDocumentNumber: op.documentReference?.documentNumber ?? null,
+    };
+  }
+
+  /**
+   * The stock difference of the reconciliation list (pending gate quantity and
+   * adjustments of done documents) as client -> product -> location.
+   */
+  async getClientReconciliation(
+    warehouseId: number,
+    query: { productId?: string; locationId?: string },
+  ): Promise<ClientReconciliation[]> {
+    const [products, documents, locations] = await Promise.all([
+      this.prisma.gateOperationProduct.findMany({
+        where: {
+          AND: [
+            PENDING_GATE_PRODUCT_WHERE,
+            { gateOperation: { warehouseId, ...ACTIVE_GATE_OPERATION } },
+          ],
+        },
+        include: {
+          documentReference: {
+            select: { documentNumber: true, state: true, partnerName: true },
+          },
+          gateOperation: {
+            include: { documentReference: { select: { documentNumber: true } } },
+          },
+        },
+      }),
+      this.findDoneDocuments(warehouseId),
+      this.prisma.location.findMany({
+        where: { warehouseId },
+        select: { id: true, uuid: true, displayName: true },
+      }),
+    ]);
+    const locationsById = new Map(locations.map((l) => [l.id, l]));
+    const adjustments = this.collectAdjustments(
+      documents,
+      new Set(locationsById.keys()),
+    );
+
+    const inventories = await this.prisma.inventory.findMany({
+      where: {
+        id: {
+          in: [...products, ...adjustments].map((p) => p.inventoryId),
+        },
+        ...(query.productId ? { uuid: query.productId } : {}),
+      },
+      select: { id: true, uuid: true, name: true, sku: true, uom: true },
+    });
+    const inventoriesById = new Map(inventories.map((i) => [i.id, i]));
+
+    const entries: ClientEntry[] = [];
+    const add = (
+      clientName: string | null,
+      inventoryId: number,
+      locationId: number | null,
+      entry: Pick<ClientEntry, 'line' | 'adjustment'>,
+    ) => {
+      const inventory = inventoriesById.get(inventoryId);
+      const location = locationsById.get(locationId ?? 0) ?? null;
+      if (!inventory) return;
+      if (query.locationId && location?.uuid !== query.locationId) return;
+      const { uuid, name, sku, uom } = inventory;
+      entries.push({
+        clientName,
+        product: { uuid, name, sku, uom: uom || 'Unit' },
+        location,
+        ...entry,
+      });
+    };
+
+    for (const p of products) {
+      add(
+        p.gateOperation.clientPartner ||
+          p.documentReference?.partnerName ||
+          null,
+        p.inventoryId,
+        p.locationId,
+        { line: this.toPendingLine(p.gateOperation, p) },
+      );
+    }
+    for (const a of adjustments) {
+      const { document } = a;
+      // The client of the gate operation (the newest one that has it); the
+      // partner of the document is often an internal Bulog unit
+      const tickets = this.getTickets(document);
+      const clientName =
+        tickets.find((t) => t.clientPartner)?.clientPartner ||
+        document.partnerName ||
+        null;
+      const shares: [number | null, number][] =
+        a.byLocation.size > 0
+          ? Array.from(a.byLocation)
+          : [[null, a.adjustment]];
+      for (const [locationId, adjustmentQty] of shares) {
+        add(clientName, a.inventoryId, locationId, {
+          adjustment: {
+            documentUuid: document.uuid,
+            documentNumber: document.documentNumber,
+            cardType: document.pickingTypeCode === 'incoming' ? 'IN' : 'OUT',
+            erpQty: a.erpQty,
+            gateQty: a.gateQty,
+            adjustmentQty,
+            tickets,
+          },
+        });
+      }
+    }
+
+    return groupByClient(entries);
   }
 
   /**
@@ -425,6 +589,9 @@ export class ReconciliationService {
           },
           include: {
             location: true,
+            documentReference: {
+              select: { uuid: true, documentNumber: true, state: true },
+            },
           },
         },
         documentReference: true,
@@ -625,18 +792,7 @@ export class ReconciliationService {
       for (const p of op.products) {
         if (!p.locationId) continue;
         const list = opsByLocationMap.get(p.locationId) || [];
-        list.push({
-          uuid: op.uuid,
-          opNumber: op.opNumber,
-          cardType: op.cardType,
-          driverName: op.driverName,
-          licensePlate: op.licensePlate,
-          clientPartner: op.clientPartner || '-',
-          createdAt: op.createdAt,
-          quantity: p.quantity,
-          documentNumber: op.documentReference?.documentNumber || '-',
-          documentState: op.documentReference?.state || null,
-        });
+        list.push(this.toPendingLine(op, p));
         opsByLocationMap.set(p.locationId, list);
       }
     }
@@ -729,6 +885,135 @@ export class ReconciliationService {
     };
   }
 
+  /** Done documents with an active gate operation, with what their adjustment needs. */
+  private findDoneDocuments(warehouseId: number) {
+    return this.prisma.documentReference.findMany({
+      where: {
+        warehouseId,
+        state: 'done',
+        pickingTypeCode: { in: ['incoming', 'outgoing'] },
+        OR: [
+          {
+            operationProducts: {
+              some: { gateOperation: ACTIVE_GATE_OPERATION },
+            },
+          },
+          { gateOperations: { some: ACTIVE_GATE_OPERATION } },
+          LINKED_TO_ACTIVE_GATE_OPERATION,
+        ],
+      },
+      omit: { rawPayload: true },
+      include: {
+        items: true,
+        moveLines: true,
+        operationProducts: {
+          where: { gateOperation: ACTIVE_GATE_OPERATION },
+          include: { gateOperation: { select: TICKET_SELECT } },
+        },
+        gateOperations: {
+          where: ACTIVE_GATE_OPERATION,
+          include: { products: { where: { documentReferenceId: null } } },
+        },
+        gateOperationLinks: {
+          where: { gateOperation: ACTIVE_GATE_OPERATION },
+          select: { gateOperation: { select: TICKET_SELECT } },
+        },
+      },
+    });
+  }
+
+  /** Every active gate operation a document is linked to, newest first. */
+  private getTickets(document: DoneDocument): GateTicket[] {
+    const tickets = new Map<string, GateTicket & { createdAt: Date }>();
+    for (const { uuid, opNumber, status, clientPartner, createdAt } of [
+      ...document.gateOperationLinks.map((l) => l.gateOperation),
+      ...document.operationProducts.map((p) => p.gateOperation),
+      ...document.gateOperations,
+    ]) {
+      tickets.set(uuid, {
+        uuid,
+        opNumber,
+        status,
+        clientPartner,
+        createdAt,
+      });
+    }
+    return Array.from(tickets.values()).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
+  }
+
+  /**
+   * Difference between ERP and gate quantity per done document and product,
+   * spread over its stacks. `byLocation` is empty when no stack is known.
+   */
+  private collectAdjustments(
+    documents: DoneDocument[],
+    warehouseLocationIds: Set<number>,
+  ) {
+    const adjustments: {
+      document: DoneDocument;
+      inventoryId: number;
+      erpQty: number;
+      gateQty: number;
+      adjustment: number;
+      byLocation: Map<number, number>;
+    }[] = [];
+
+    for (const document of documents) {
+      const docGateProducts = [
+        ...document.operationProducts,
+        ...document.gateOperations.flatMap((op) => op.products),
+      ];
+
+      // Same per-product view as getReconciliationDetail: first doc item of the product
+      const seen = new Set<number>();
+      for (const { inventoryId, productQty: erpQty } of document.items) {
+        if (seen.has(inventoryId)) continue;
+        seen.add(inventoryId);
+
+        const gateProducts = docGateProducts.filter(
+          (gp) => gp.inventoryId === inventoryId,
+        );
+        const isLinked =
+          gateProducts.length > 0 || document.gateOperationLinks.length > 0;
+        const gateQty = gateProducts.reduce((sum, gp) => sum + gp.quantity, 0);
+        if (!isLinked || gateQty === erpQty) continue;
+
+        const locQties = new Map<number, number>();
+        for (const { locationId, quantity } of gateProducts) {
+          if (!locationId) continue;
+          locQties.set(locationId, (locQties.get(locationId) || 0) + quantity);
+        }
+        const base =
+          locQties.size > 0
+            ? locQties
+            : this.getMoveLineLocations(
+                document.pickingTypeCode,
+                document.moveLines,
+                inventoryId,
+                (locId) => warehouseLocationIds.has(locId),
+              );
+        const adjustment =
+          document.pickingTypeCode === 'incoming'
+            ? gateQty - erpQty
+            : erpQty - gateQty;
+        adjustments.push({
+          document,
+          inventoryId,
+          erpQty,
+          gateQty,
+          adjustment,
+          byLocation: this.distributeAdjustment(
+            adjustment,
+            Array.from(base, ([id, qty]) => ({ id, qty })),
+          ),
+        });
+      }
+    }
+    return adjustments;
+  }
+
   /**
    * Per-location calculatedPhysical for every product in the warehouse, in a
    * fixed number of queries. Mirrors the location breakdown of
@@ -760,35 +1045,7 @@ export class ReconciliationService {
           },
         },
       }),
-      this.prisma.documentReference.findMany({
-        where: {
-          warehouseId,
-          state: 'done',
-          pickingTypeCode: { in: ['incoming', 'outgoing'] },
-        },
-        include: {
-          items: true,
-          moveLines: true,
-          operationProducts: {
-            where: {
-              gateOperation: { status: { notIn: ['CANCELED', 'REJECTED'] } },
-            },
-          },
-          gateOperations: {
-            where: { status: { notIn: ['CANCELED', 'REJECTED'] } },
-            include: {
-              products: { where: { documentReferenceId: null } },
-            },
-          },
-          _count: {
-            select: {
-              gateOperationLinks: {
-                where: { gateOperation: ACTIVE_GATE_OPERATION },
-              },
-            },
-          },
-        },
-      }),
+      this.findDoneDocuments(warehouseId),
     ]);
     const warehouseLocationIds = new Set(quants.map((q) => q.locationId));
 
@@ -834,64 +1091,12 @@ export class ReconciliationService {
       }
     }
 
-    for (const doc of completedDocs) {
-      const docGateProducts = [
-        ...doc.operationProducts,
-        ...doc.gateOperations.flatMap((op) => op.products),
-      ];
-
-      // Same per-product view as getReconciliationDetail: first doc item of the product
-      const seen = new Set<number>();
-      for (const item of doc.items) {
-        const invId = item.inventoryId;
-        if (seen.has(invId)) continue;
-        seen.add(invId);
-
-        const erpQty = item.productQty;
-        const locQties = new Map<number, number>();
-        let sumGateQty = 0;
-        let hasGateProduct = false;
-        for (const gp of docGateProducts) {
-          if (gp.inventoryId !== invId) continue;
-          hasGateProduct = true;
-          sumGateQty += gp.quantity;
-          if (gp.locationId) {
-            locQties.set(
-              gp.locationId,
-              (locQties.get(gp.locationId) || 0) + gp.quantity,
-            );
-          }
-        }
-        const isLinked = hasGateProduct || doc._count.gateOperationLinks > 0;
-        if (!isLinked || sumGateQty === erpQty) continue;
-
-        const adjustment =
-          doc.pickingTypeCode === 'incoming'
-            ? sumGateQty - erpQty
-            : erpQty - sumGateQty;
-        if (adjustment === 0) continue;
-
-        const adjustmentBase =
-          locQties.size > 0
-            ? locQties
-            : this.getMoveLineLocations(
-                doc.pickingTypeCode,
-                doc.moveLines,
-                invId,
-                (locId) => warehouseLocationIds.has(locId),
-              );
-        if (adjustmentBase.size === 0) continue;
-
-        const locList = Array.from(adjustmentBase.entries()).map(
-          ([id, qty]) => ({
-            id,
-            qty,
-          }),
-        );
-        const distributed = this.distributeAdjustment(adjustment, locList);
-        for (const [locId, locAdj] of distributed.entries()) {
-          getAcc(invId, locId).adjustmentQty += locAdj;
-        }
+    for (const { inventoryId, byLocation } of this.collectAdjustments(
+      completedDocs,
+      warehouseLocationIds,
+    )) {
+      for (const [locId, qty] of byLocation) {
+        getAcc(inventoryId, locId).adjustmentQty += qty;
       }
     }
 

@@ -18,10 +18,9 @@ import {
   Layers,
   Activity,
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
   Info,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 export default function WarehouseManagementPage() {
   const router = useRouter();
@@ -31,7 +30,7 @@ export default function WarehouseManagementPage() {
   useEffect(() => {
     if (user && user.role !== "SUPER_ADMIN") {
       router.push("/");
-      toast.error("Anda tidak memiliki akses ke halaman Manajemen Gudang.");
+      toast.error("Anda tidak memiliki akses ke halaman Warehouses.");
     }
   }, [user, router]);
 
@@ -215,7 +214,7 @@ export default function WarehouseManagementPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <Warehouse className="h-8 w-8 text-blue-600 mr-3" />
-            Manajemen Gudang
+            Warehouses
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Kelola, tambah, perbarui, dan kontrol status aktif setiap unit
@@ -448,25 +447,7 @@ export default function WarehouseManagementPage() {
               Menampilkan {items.length} dari {totalCount} gudang
             </span>
 
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage(Math.max(1, page - 1))}
-                className="p-1.5 border border-slate-205 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-605" />
-              </button>
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-350">
-                {page} / {meta.totalPages || 1}
-              </span>
-              <button
-                disabled={page >= meta.totalPages}
-                onClick={() => setPage(page + 1)}
-                className="p-1.5 border border-slate-205 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-605" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={meta.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

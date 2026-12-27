@@ -4,8 +4,6 @@ import React, { useState } from "react";
 import { toast } from "sonner";
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   FileSpreadsheet,
   Loader2,
@@ -17,6 +15,7 @@ import type { SpkPerawatanItem, SpkTreatmentType } from "@bulog-wms/schema";
 import { useAuthStore } from "@/store/auth";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useSpkPerawatan, useSpkPerawatanActions } from "@/hooks/useSpkPerawatan";
+import TablePagination from "@/components/TablePagination";
 
 const TREATMENTS: { value: SpkTreatmentType; label: string; className: string }[] = [
   { value: "SPRAYING", label: "Spraying", className: "bg-sky-50 text-sky-700 border-sky-100" },
@@ -123,10 +122,10 @@ export default function SpkPerawatanPage() {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">SPK Perawatan</h1>
+          <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">Treatment Orders</h1>
           <p className="text-slate-500 mt-1">
             Usulan perawatan (spraying, fumigasi, fogging) dari Odoo dan tumpukan yang memuat produk + lot
-            yang sama. Tanggal perawatan terakhir otomatis tampil di Kartu Tumpukan.
+            yang sama. Tanggal perawatan terakhir otomatis tampil di Stack Cards.
           </p>
           {spkData?.lastSyncedAt && (
             <p className="text-xs text-slate-400 mt-1">
@@ -337,25 +336,7 @@ export default function SpkPerawatanPage() {
             <span className="text-xs text-slate-500 font-semibold">
               Menampilkan {spkData.data.length} dari {spkData.total} SPK
             </span>
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600" />
-              </button>
-              <span className="text-sm font-bold text-slate-700">
-                {page} / {spkData.totalPages}
-              </span>
-              <button
-                disabled={page >= spkData.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={spkData.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

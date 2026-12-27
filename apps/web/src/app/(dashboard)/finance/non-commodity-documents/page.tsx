@@ -7,8 +7,6 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useAuthStore } from "@/store/auth";
 import {
   Search,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   ChevronRight as ChevronRightIcon,
   FileSpreadsheet,
@@ -25,6 +23,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import Link from "next/link";
+import TablePagination from "@/components/TablePagination";
 
 export default function NonCommodityDocumentsPage() {
   const router = useRouter();
@@ -156,7 +155,7 @@ export default function NonCommodityDocumentsPage() {
       <div>
         <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
           <FileSpreadsheet className="h-8 w-8 text-purple-600 mr-3" />
-          PO Document
+          Non-Commodity POs
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
           Manajemen penagihan & dokumen PO Non Commodity Odoo untuk gudang:{" "}
@@ -382,7 +381,7 @@ export default function NonCommodityDocumentsPage() {
                       <FolderOpen className="h-12 w-12 text-slate-300 dark:text-slate-700" />
                       <span>
                         Tidak ada data dokumen PO Non Commodity ditemukan.
-                        Sinkronisasi dokumen dapat dikelola melalui menu Integrasi Odoo.
+                        Sinkronisasi dokumen dapat dikelola melalui menu Odoo Integration.
                       </span>
                     </div>
                   </td>
@@ -410,25 +409,7 @@ export default function NonCommodityDocumentsPage() {
               dokumen PO Non Commodity
             </span>
 
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => handlePageChange(Math.max(1, page - 1))}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600" />
-              </button>
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                {page} / {ordersData.meta.totalPages || 1}
-              </span>
-              <button
-                disabled={page >= ordersData.meta.totalPages}
-                onClick={() => handlePageChange(page + 1)}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={ordersData.meta.totalPages} onPageChange={handlePageChange} />
           </div>
         )}
       </div>

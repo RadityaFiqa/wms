@@ -161,9 +161,6 @@ export default function DashboardLayout({
         show = user?.role === "SUPER_ADMIN";
       } else if (item.permissionSubject) {
         show = hasPermission(item.permissionAction || "read", item.permissionSubject);
-        if (item.name === "Roles & Permissions") {
-          show = show && user?.role === "SUPER_ADMIN";
-        }
       }
       return {
         name: item.name,
@@ -370,7 +367,7 @@ export default function DashboardLayout({
                       className="flex items-center px-3 py-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded-lg transition"
                     >
                       <User className="h-4 w-4 mr-2.5 text-slate-450 dark:text-slate-500" />
-                      Profil & Keamanan
+                      Profile & Security
                     </Link>
 
                     {/* Dark Mode Toggle Item */}

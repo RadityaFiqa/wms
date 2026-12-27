@@ -32,9 +32,6 @@ export default function DashboardOverviewPage() {
         show = user?.role === "SUPER_ADMIN";
       } else if (item.permissionSubject) {
         show = hasPermission(item.permissionAction || "read", item.permissionSubject);
-        if (item.name === "Roles & Permissions") {
-          show = show && user?.role === "SUPER_ADMIN";
-        }
       }
       return {
         name: item.name,

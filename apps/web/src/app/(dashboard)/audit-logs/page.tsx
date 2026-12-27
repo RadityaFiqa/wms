@@ -6,13 +6,12 @@ import {
   Search,
   ChevronDown,
   ChevronUp,
-  ChevronLeft,
-  ChevronRight,
   Info,
   Clock,
   Terminal,
   User,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 export default function AuditLogsPage() {
   const [search, setSearch] = useState("");
@@ -236,25 +235,7 @@ export default function AuditLogsPage() {
             <span className="text-xs text-slate-500 font-semibold text-center sm:text-left">
               Menampilkan {logsData.data.length} dari {logsData.meta.total} log
             </span>
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600" />
-              </button>
-              <span className="text-sm font-bold text-slate-700">
-                {page} / {logsData.meta.totalPages}
-              </span>
-              <button
-                disabled={page >= logsData.meta.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={logsData.meta.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

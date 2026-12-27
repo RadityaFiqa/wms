@@ -11,9 +11,12 @@ var __assign = (this && this.__assign) || function () {
     return __assign.apply(this, arguments);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GenerateTandaTerimaSchema = exports.TandaTerimaRecipientSchema = exports.GenerateSuratPermohonanSchema = exports.TAGIHAN_EDITABLE_KEYS = exports.TagihanDocumentHistoryQuerySchema = exports.TagihanDocumentQuerySchema = exports.TAGIHAN_TEMPLATE_KEY_ALIASES = exports.TAGIHAN_TEMPLATE_TAGS = exports.TagihanTemplateUsageSchema = exports.TAGIHAN_PURPOSE_LABELS = exports.TagihanDocumentPurposeEnum = void 0;
+exports.DocumentUsageQuerySchema = exports.MergeTagihanDocumentsSchema = exports.TagihanMergeOrderSchema = exports.GenerateFormKualitasSchema = exports.FormKualitasFieldsSchema = exports.KUALITAS_CHOICES = exports.GenerateBeritaAcaraSchema = exports.BeritaAcaraFieldsSchema = exports.BeritaAcaraRowSchema = exports.GenerateTandaTerimaSchema = exports.TandaTerimaRecipientSchema = exports.GenerateSuratPermohonanSchema = exports.TAGIHAN_RATE_KEY = exports.TAGIHAN_QUANTITY_KEY = exports.TAGIHAN_EDITABLE_KEYS = exports.TagihanDocumentHistoryQuerySchema = exports.TagihanDocumentQuerySchema = exports.TAGIHAN_TEMPLATE_KEY_ALIASES = exports.TAGIHAN_TEMPLATE_TAGS = exports.TagihanTemplateUsageSchema = exports.TAGIHAN_PURPOSE_LABELS = exports.TagihanDocumentPurposeEnum = void 0;
+exports.isReprocessTagihanType = isReprocessTagihanType;
+exports.costComponentSubtotal = costComponentSubtotal;
 exports.toRupiahInteger = toRupiahInteger;
 exports.formatNumberId = formatNumberId;
+exports.parseNumberId = parseNumberId;
 exports.formatRupiah = formatRupiah;
 exports.terbilang = terbilang;
 exports.terbilangRupiah = terbilangRupiah;
@@ -29,18 +32,42 @@ exports.allocationDifference = allocationDifference;
 exports.canonicalTagihanKey = canonicalTagihanKey;
 exports.checkTagihanTemplateTags = checkTagihanTemplateTags;
 exports.expandToTemplateKeys = expandToTemplateKeys;
+exports.editableTagihanKeys = editableTagihanKeys;
+exports.rateForQuantity = rateForQuantity;
+exports.toIsoDateIn = toIsoDateIn;
+exports.spellIsoDate = spellIsoDate;
+exports.parsePercentId = parsePercentId;
+exports.averagePercentId = averagePercentId;
 var zod_1 = require("zod");
 // Tagihan Document Generation (Surat Permohonan / Tanda Terima)
-exports.TagihanDocumentPurposeEnum = zod_1.z.enum(["SURAT_PERMOHONAN", "TANDA_TERIMA"]);
+exports.TagihanDocumentPurposeEnum = zod_1.z.enum([
+    "SURAT_PERMOHONAN",
+    "TANDA_TERIMA",
+    "BERITA_ACARA_RAMPUNG",
+    "FORM_KUALITAS",
+]);
 exports.TAGIHAN_PURPOSE_LABELS = {
     SURAT_PERMOHONAN: "Surat Permohonan Biaya",
     TANDA_TERIMA: "Tanda Terima Upah Buruh",
+    BERITA_ACARA_RAMPUNG: "Berita Acara Rampung",
+    FORM_KUALITAS: "Form Analisa Kualitas Beras",
 };
 // Local copy avoids a runtime circular import with index.ts; the check below
 // fails compilation if it drifts from TagihanTypeEnum.
 var TAGIHAN_TYPES = ["LOADING", "UNLOADING", "REBAGGING", "REPROSES", "OVERSTAPEL"];
 var _tagihanTypesInSync = true;
 void _tagihanTypesInSync;
+/**
+ * Rebagging and Reproses pair OUT (input) with IN (result) documents, so they
+ * support excluding items, splitting costs and editing the printed quantity.
+ */
+function isReprocessTagihanType(type) {
+    return type === "REBAGGING" || type === "REPROSES";
+}
+/** Whole rupiah, so the parts always add up to the Tagihan total */
+function costComponentSubtotal(quantity, costPerUnit) {
+    return toRupiahInteger((Number(quantity) || 0) * (Number(costPerUnit) || 0));
+}
 // Multipart forms send "" for an unselected option; treat it as "not set"
 var emptyToNull = function (v) { return (v === "" ? null : v); };
 /**
@@ -76,6 +103,16 @@ function toRupiahInteger(value) {
 function formatNumberId(value, maximumFractionDigits) {
     if (maximumFractionDigits === void 0) { maximumFractionDigits = 0; }
     return new Intl.NumberFormat("id-ID", { maximumFractionDigits: maximumFractionDigits }).format(Number(value) || 0);
+}
+/**
+ * Parse an Indonesian number ("49.500,5" -> 49500.5). Returns null for anything
+ * ambiguous, such as a dot that is not a thousands separator ("49500.5").
+ */
+function parseNumberId(value) {
+    var text = String(value === null || value === undefined ? "" : value).trim();
+    if (!/^(\d{1,3}(\.\d{3})+|\d+)(,\d+)?$/.test(text))
+        return null;
+    return Number(text.replace(/\./g, "").replace(",", "."));
 }
 /** 2268000 -> "Rp 2.268.000" */
 function formatRupiah(value) {
@@ -342,6 +379,57 @@ exports.TAGIHAN_TEMPLATE_TAGS = {
             "mandor",
         ],
     },
+    BERITA_ACARA_RAMPUNG: {
+        required: ["nomor_ba", "nomor_mo", "rincian", "rincian.jenis"],
+        standard: [
+            "judul",
+            "nomor_ba",
+            "kegiatan",
+            "hari",
+            "tanggal_kata",
+            "bulan",
+            "tahun_kata",
+            "tanggal_angka",
+            "nomor_mo",
+            "kemasan_sebelum",
+            "kemasan_setelah",
+            "komoditas",
+            "rincian",
+            "rincian.no",
+            "rincian.gudang",
+            "rincian.jenis",
+            "rincian.jumlah_sebelum",
+            "rincian.kuantum_sebelum",
+            "rincian.jumlah_setelah",
+            "rincian.kuantum_setelah",
+            "kanwil",
+            "pemimpin",
+            "kota",
+            "tanggal_ttd",
+        ],
+    },
+    FORM_KUALITAS: {
+        required: ["tanggal", "komoditi", "kadar_air_1", "kadar_air_2", "kadar_air_3", "butir_patah"],
+        standard: [
+            "nomor",
+            "tahun",
+            "tanggal",
+            "lokasi",
+            "komoditi",
+            "netto",
+            "kemasan_jahitan",
+            "hama",
+            "bau",
+            "bahan_kimia",
+            "dedak",
+            "kadar_air_1",
+            "kadar_air_2",
+            "kadar_air_3",
+            "kadar_air_rerata",
+            "butir_patah",
+            "petugas",
+        ],
+    },
 };
 /**
  * Tag names used by existing templates, mapped to standard keys (lowercase,
@@ -355,6 +443,8 @@ exports.TAGIHAN_TEMPLATE_KEY_ALIASES = {
         nominal: "total",
     },
     TANDA_TERIMA: {},
+    BERITA_ACARA_RAMPUNG: {},
+    FORM_KUALITAS: {},
 };
 var contains = function (list, key) { return list.indexOf(key) !== -1; };
 /**
@@ -460,7 +550,29 @@ exports.TAGIHAN_EDITABLE_KEYS = {
     // nomor_mo is prefilled from the ERP documents but stays editable in case refFax is empty
     SURAT_PERMOHONAN: ["nomor_surat", "nomor_mo", "tanggal_surat", "periode", "komoditas"],
     TANDA_TERIMA: ["judul", "nama_gudang", "kanwil", "tanggal", "kota", "tanggal_ttd", "kepala_gudang"],
+    // These two have their own typed forms instead of free key/value edits
+    BERITA_ACARA_RAMPUNG: [],
+    FORM_KUALITAS: [],
 };
+/** Printed quantity key; editable for Rebagging/Reproses only */
+exports.TAGIHAN_QUANTITY_KEY = {
+    SURAT_PERMOHONAN: "kuantum",
+    TANDA_TERIMA: "tonase",
+};
+/** Rate key recomputed from the unchanged amount when the quantity is edited */
+exports.TAGIHAN_RATE_KEY = {
+    SURAT_PERMOHONAN: "biaya",
+    TANDA_TERIMA: "upah_per_kg",
+};
+function editableTagihanKeys(purpose, type) {
+    var keys = exports.TAGIHAN_EDITABLE_KEYS[purpose];
+    return isReprocessTagihanType(type) ? keys.concat(exports.TAGIHAN_QUANTITY_KEY[purpose]) : keys;
+}
+/** Formatted rate for an edited quantity, or null when the quantity is invalid */
+function rateForQuantity(amount, quantity) {
+    var parsed = parseNumberId(quantity);
+    return parsed !== null && parsed > 0 ? formatNumberId(amount / parsed, 2) : null;
+}
 exports.GenerateSuratPermohonanSchema = zod_1.z.object({
     templateUuid: zod_1.z.string().uuid("Template wajib dipilih"),
     values: zod_1.z
@@ -469,14 +581,22 @@ exports.GenerateSuratPermohonanSchema = zod_1.z.object({
         .refine(function (v) {
         return Object.keys(v).some(function (k) { return k.toLowerCase() === "nomor_surat" && typeof v[k] === "string" && v[k].trim().length > 0; });
     }, { message: "Nomor surat wajib diisi", path: ["nomor_surat"] }),
+    // Printed quantity per rincian row, in row order (Rebagging/Reproses only)
+    rincianKuantum: zod_1.z.array(zod_1.z.string()).optional(),
 });
 exports.TandaTerimaRecipientSchema = zod_1.z.object({
     buruhUuid: zod_1.z.string().uuid(),
     amount: zod_1.z.number().int("Nominal harus bilangan bulat").nonnegative("Nominal tidak boleh negatif"),
+    // Share of each cost component, in componentUuids order; adds up to amount
+    componentAmounts: zod_1.z.array(zod_1.z.number().int().nonnegative()).optional(),
 });
 exports.GenerateTandaTerimaSchema = zod_1.z
     .object({
     templateUuid: zod_1.z.string().uuid().optional(),
+    // Columns of a Tagihan split into cost components
+    componentUuids: zod_1.z.array(zod_1.z.string().uuid()).optional(),
+    // Printed quantity per component, in the same order
+    componentKuantum: zod_1.z.array(zod_1.z.string()).optional(),
     recipients: zod_1.z.array(exports.TandaTerimaRecipientSchema).min(1, "Pilih minimal 1 buruh"),
     remainderBuruhUuid: zod_1.z.string().uuid(),
     values: zod_1.z.record(zod_1.z.any()).optional().default({}),
@@ -493,4 +613,151 @@ exports.GenerateTandaTerimaSchema = zod_1.z
             message: "Penerima sisa pembayaran harus termasuk buruh yang dipilih",
         });
     }
+});
+// ---------------------------------------------------------------------------
+// Dates and percentages typed into the reprocess forms
+// ---------------------------------------------------------------------------
+var HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+var titleWords = function (s) { return s.replace(/\b\w/g, function (c) { return c.toUpperCase(); }); };
+var pad2 = function (n) { return (n < 10 ? "0".concat(n) : String(n)); };
+/** Calendar date of an instant in the given zone, as "YYYY-MM-DD" for date inputs */
+function toIsoDateIn(date, timeZone) {
+    var _a = datePartsIn(toDate(date), timeZone), day = _a.day, month = _a.month, year = _a.year;
+    return "".concat(year, "-").concat(pad2(month), "-").concat(pad2(day));
+}
+function parseIsoDate(value) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match)
+        return null;
+    var _a = [Number(match[1]), Number(match[2]), Number(match[3])], year = _a[0], month = _a[1], day = _a[2];
+    var date = new Date(Date.UTC(year, month - 1, day));
+    // Rejects dates that roll over, such as 31 February
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+        ? { day: day, month: month, year: year, weekday: date.getUTCDay() }
+        : null;
+}
+/** "2026-08-21" -> Jumat / Dua Puluh Satu / Agustus / Dua Ribu Dua Puluh Enam / 21-08-2026 */
+function spellIsoDate(value) {
+    var d = parseIsoDate(value);
+    if (!d)
+        throw new Error("Tanggal tidak valid.");
+    return {
+        hari: HARI[d.weekday],
+        tanggal: titleWords(terbilang(d.day)),
+        bulan: BULAN[d.month - 1],
+        tahun: titleWords(terbilang(d.year)),
+        angka: "".concat(pad2(d.day), "-").concat(pad2(d.month), "-").concat(d.year),
+        lengkap: "".concat(d.day, " ").concat(BULAN[d.month - 1], " ").concat(d.year),
+        tahunAngka: String(d.year),
+    };
+}
+/** Percentage with a comma or dot as decimal separator; null when it is not 0-100 */
+function parsePercentId(value) {
+    var text = value.trim();
+    if (!/^\d{1,3}([.,]\d{1,3})?$/.test(text))
+        return null;
+    var parsed = Number(text.replace(",", "."));
+    return parsed <= 100 ? parsed : null;
+}
+/** Mean of the moisture readings; "" until all of them are filled in */
+function averagePercentId(values) {
+    var parsed = values.map(parsePercentId);
+    if (parsed.length === 0 || parsed.some(function (v) { return v === null; }))
+        return "";
+    var sum = parsed.reduce(function (a, b) { return a + b; }, 0);
+    return formatNumberId(sum / parsed.length, 2);
+}
+// ---------------------------------------------------------------------------
+// Berita Acara Rampung (Rebagging / Reproses)
+// ---------------------------------------------------------------------------
+var IsoDateSchema = zod_1.z.string().refine(function (v) { return parseIsoDate(v) !== null; }, "Tanggal tidak valid");
+var shortText = zod_1.z.string().trim().max(200);
+var optionalNumber = zod_1.z
+    .string()
+    .trim()
+    .refine(function (v) { return v === "" || parseNumberId(v) !== null; }, "Gunakan format angka Indonesia, misalnya 4.401");
+exports.BeritaAcaraRowSchema = zod_1.z.object({
+    gudang: shortText,
+    jenis: shortText.min(1, "Jenis wajib diisi"),
+    jumlahSebelum: optionalNumber,
+    /** Pack size in Kg */
+    kemasanSebelum: optionalNumber,
+    kuantumSebelum: optionalNumber,
+    jumlahSetelah: optionalNumber,
+    kemasanSetelah: optionalNumber,
+    kuantumSetelah: optionalNumber,
+});
+exports.BeritaAcaraFieldsSchema = zod_1.z.object({
+    nomorBa: shortText.min(1, "Nomor berita acara wajib diisi"),
+    tanggal: IsoDateSchema,
+    nomorMo: shortText.min(1, "Nomor MO wajib diisi"),
+    komoditas: shortText.min(1, "Komoditas wajib diisi"),
+    rincian: zod_1.z.array(exports.BeritaAcaraRowSchema).min(1, "Rincian minimal satu baris").max(50),
+    kanwil: shortText,
+    pemimpin: shortText,
+    kota: shortText,
+    /** Without a day, space is left to write it by hand */
+    tanggalTtd: shortText,
+});
+exports.GenerateBeritaAcaraSchema = exports.BeritaAcaraFieldsSchema.extend({
+    templateUuid: zod_1.z.string().uuid().optional(),
+});
+// ---------------------------------------------------------------------------
+// Form Analisa Kualitas Beras, one per receiving document
+// ---------------------------------------------------------------------------
+/** Inspection answers; left empty they print as a choice to circle by hand */
+exports.KUALITAS_CHOICES = [
+    { key: "kemasanJahitan", tag: "kemasan_jahitan", label: "Kemasan baik dan terjahit sempurna", options: ["Sesuai", "Tidak"], blank: "Sesuai / Tidak" },
+    { key: "hama", tag: "hama", label: "Hama/penyakit", options: ["Ya", "Tidak"], blank: "Ya/Tidak" },
+    { key: "bau", tag: "bau", label: "Bau busuk/asing", options: ["Ya", "Tidak"], blank: "Ya/Tidak" },
+    { key: "bahanKimia", tag: "bahan_kimia", label: "Bahan kimia", options: ["Ada", "Tidak"], blank: "Ada/Tidak" },
+    { key: "dedak", tag: "dedak", label: "Dedak/katul", options: ["Ada", "Tidak"], blank: "Ada/Tidak" },
+];
+var optionalPercent = zod_1.z
+    .string()
+    .trim()
+    .refine(function (v) { return v === "" || parsePercentId(v) !== null; }, "Isi persentase 0-100, misalnya 13,5");
+exports.FormKualitasFieldsSchema = zod_1.z.object({
+    nomor: shortText,
+    tanggal: IsoDateSchema,
+    lokasi: shortText,
+    komoditi: zod_1.z.string().trim().min(1, "Jenis komoditi wajib diisi").max(500),
+    netto: shortText,
+    petugas: shortText,
+    kemasanJahitan: zod_1.z.enum(["", "Sesuai", "Tidak"]),
+    hama: zod_1.z.enum(["", "Ya", "Tidak"]),
+    bau: zod_1.z.enum(["", "Ya", "Tidak"]),
+    bahanKimia: zod_1.z.enum(["", "Ada", "Tidak"]),
+    dedak: zod_1.z.enum(["", "Ada", "Tidak"]),
+    kadarAir1: optionalPercent,
+    kadarAir2: optionalPercent,
+    kadarAir3: optionalPercent,
+    butirPatah: optionalPercent,
+});
+exports.GenerateFormKualitasSchema = zod_1.z.object({
+    templateUuid: zod_1.z.string().uuid().optional(),
+    forms: zod_1.z
+        .array(exports.FormKualitasFieldsSchema.extend({ documentReferenceUuid: zod_1.z.string().uuid() }))
+        .min(1, "Pilih minimal satu dokumen penerimaan")
+        .max(100)
+        .refine(function (forms) { return !hasDuplicates(forms.map(function (f) { return f.documentReferenceUuid; })); }, "Dokumen penerimaan tidak boleh ganda"),
+});
+// ---------------------------------------------------------------------------
+// Merging the documents of a Tagihan into one PDF
+// ---------------------------------------------------------------------------
+exports.TagihanMergeOrderSchema = zod_1.z
+    .array(zod_1.z.object({ key: zod_1.z.string().min(1).max(100), included: zod_1.z.boolean() }))
+    .max(1000);
+exports.MergeTagihanDocumentsSchema = zod_1.z.object({
+    items: exports.TagihanMergeOrderSchema.refine(function (items) { return items.some(function (i) { return i.included; }); }, "Pilih minimal satu dokumen"),
+});
+// ---------------------------------------------------------------------------
+// Documents already used by a Tagihan
+// ---------------------------------------------------------------------------
+exports.DocumentUsageQuerySchema = zod_1.z.object({
+    /** Comma-separated uuids of ERP documents and/or purchase orders */
+    uuids: zod_1.z
+        .string()
+        .transform(function (value) { return value.split(","); })
+        .pipe(zod_1.z.array(zod_1.z.string().uuid()).min(1).max(100)),
 });

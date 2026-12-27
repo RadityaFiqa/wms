@@ -18,12 +18,11 @@ import {
   Trash2,
   RefreshCw,
   Power,
-  ChevronLeft,
-  ChevronRight,
   UserCheck,
   Warehouse,
   ShieldCheck,
 } from "lucide-react";
+import TablePagination from "@/components/TablePagination";
 
 export default function UserManagementPage() {
   const { user } = useAuthStore();
@@ -165,7 +164,7 @@ export default function UserManagementPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between space-y-4 sm:space-y-0">
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">
-            Manajemen User
+            Users
           </h1>
           <p className="text-slate-500 mt-1">
             Daftar pengguna aplikasi WMS, alokasi gudang, dan peran akses
@@ -367,25 +366,7 @@ export default function UserManagementPage() {
               Menampilkan {usersData.data.length} dari {usersData.meta.total}{" "}
               user
             </span>
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-600" />
-              </button>
-              <span className="text-sm font-bold text-slate-700">
-                {page} / {usersData.meta.totalPages}
-              </span>
-              <button
-                disabled={page >= usersData.meta.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-600" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={usersData.meta.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

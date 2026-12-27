@@ -170,7 +170,7 @@ export default function NonCommodityOrderDetailPage() {
             <div className="flex items-center space-x-3">
               <h1 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
                 <FileSpreadsheet className="h-6 w-6 text-purple-600 mr-2.5 shrink-0" />
-                Detail Purchase Order Non Commodity
+                Non-Commodity PO Details
               </h1>
               <span
                 className={`inline-flex items-center px-3 py-0.5 rounded-full border text-xs font-bold ${getStatusStyle(

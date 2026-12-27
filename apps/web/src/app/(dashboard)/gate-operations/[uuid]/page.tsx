@@ -50,6 +50,7 @@ import {
 import { formatSecondaryQty } from "@/lib/quantity";
 import { AttachmentUploader } from "@/components/AttachmentUploader";
 import { AddCargoItemDrawer } from "@/components/AddCargoItemDrawer";
+import { describeGateOperationUpdate } from "@/lib/gate-operation";
 import { DocumentReferenceSelector } from "@/components/DocumentReferenceSelector";
 import { DocumentReferenceHistoryDrawer } from "@/components/DocumentReferenceHistoryDrawer";
 import { GateAllocationSummary } from "@/components/GateAllocationSummary";
@@ -699,7 +700,7 @@ export default function GateOperationDetailPage() {
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight flex items-center">
               <ShieldCheck className="h-6 w-6 text-blue-600 mr-2 shrink-0" />
-              Detail & Verifikasi Log Gerbang
+              Gate Operation Details
             </h1>
             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
               <div className="flex items-center space-x-1">
@@ -1070,7 +1071,7 @@ export default function GateOperationDetailPage() {
                     title = "Tautkan Referensi ERP";
                     colorClass = "bg-indigo-500";
                     const assignList = log.details?.assignments?.map((a: any) => `item ERP #${a.erpDocumentItemId} (${a.assignedQuantity} Unit)`).join(", ");
-                    description = `Menautkan referensi dokumen ERP ke barang muatan: ${assignList || ""}`;
+                    description = `Menautkan referensi dokumen ERP ke barang muatan: ${log.details?.documentNumber || assignList || ""}`;
                     break;
                   case 'GATE_OPERATION_UNASSIGN_REFERENCE':
                     title = "Lepas Referensi ERP";
@@ -1086,6 +1087,11 @@ export default function GateOperationDetailPage() {
                     title = "Ubah Barang Muatan";
                     colorClass = "bg-sky-500";
                     description = `Mengubah informasi barang muatan. Qty Baru: ${log.details?.quantity || 0}`;
+                    break;
+                  case 'GATE_OPERATION_UPDATE':
+                    title = "Ubah Tanggal / Client";
+                    colorClass = "bg-sky-500";
+                    description = describeGateOperationUpdate(log.details);
                     break;
                   case 'GATE_OPERATION_CARGO_DELETE':
                     title = "Hapus Barang Muatan";

@@ -24,8 +24,10 @@ import {
   degrees,
 } from 'pdf-lib';
 import * as ExcelJS from 'exceljs';
+import type { Prisma } from '@prisma/client';
 import {
   getSecondaryQty,
+  isReprocessTagihanType,
   type TagihanReportType,
   type TagihanReportJobStatus,
   type TagihanReportStage,
@@ -61,6 +63,12 @@ export interface OdooReportProgress {
   currentItem: string | null;
 }
 
+/** Pages of one ERP document inside the merged report, in page order */
+export interface OdooReportPart {
+  documentReferenceId: number;
+  pageCount: number;
+}
+
 interface OdooReportRequestContext {
   baseUrl: string;
   sessionId: string;
@@ -68,8 +76,11 @@ interface OdooReportRequestContext {
   uid: number;
   userContext: Record<string, any>;
   allowedCompanyIds: number[];
-  reportTemplate: string;
 }
+
+/** Odoo prints outgoing pickings and receipts with different templates */
+const odooReportTemplate = (isOut: boolean) =>
+  isOut ? 'bulog_stock.bulog_picking_operation_template' : 'stock.report_deliveryslip';
 
 class OdooReportDownloadError extends Error {
   constructor(
@@ -170,11 +181,15 @@ export class TagihanReportService {
   public getReportFingerprint(
     tagihanFingerprint: string,
     reportType: TagihanReportType,
+    tagihanType?: string,
   ): string {
     if (reportType !== 'ODOO_REPORT_PDF') return tagihanFingerprint;
+    // Rebagging/Reproses reports are split per document when merged, which needs
+    // the page ranges stored with newer files
+    const parts = isReprocessTagihanType(tagihanType) ? ':parts' : '';
     return crypto
       .createHash('sha256')
-      .update(`${tagihanFingerprint}:odoo-layout-v${ODOO_REPORT_LAYOUT_VERSION}`)
+      .update(`${tagihanFingerprint}:odoo-layout-v${ODOO_REPORT_LAYOUT_VERSION}${parts}`)
       .digest('hex');
   }
 
@@ -311,7 +326,7 @@ export class TagihanReportService {
     const reportsResult: any = {};
 
     for (const rType of reportTypes) {
-      const reportFingerprint = this.getReportFingerprint(currentFingerprint, rType);
+      const reportFingerprint = this.getReportFingerprint(currentFingerprint, rType, tagihan.type);
 
       // 1. Check for existing cached TagihanFile with matching fingerprint
       const cachedFile = tagihan.files.find(
@@ -472,9 +487,13 @@ export class TagihanReportService {
       throw new NotFoundException('Data Tagihan tidak ditemukan.');
     }
 
-    if (tagihan.type !== 'LOADING' && tagihan.type !== 'UNLOADING') {
+    const isSupported =
+      tagihan.type === 'LOADING' ||
+      tagihan.type === 'UNLOADING' ||
+      (reportType === 'ODOO_REPORT_PDF' && isReprocessTagihanType(tagihan.type));
+    if (!isSupported) {
       throw new BadRequestException(
-        'Fitur ini hanya tersedia untuk tagihan kategori Loading dan Unloading.',
+        'Laporan ini tidak tersedia untuk kategori tagihan tersebut.',
       );
     }
 
@@ -487,6 +506,7 @@ export class TagihanReportService {
     const currentFingerprint = this.getReportFingerprint(
       this.computeTagihanFingerprint(tagihan),
       reportType,
+      tagihan.type,
     );
 
     // 1. Direct cache check: Valid file exists with matching fingerprint & physically present
@@ -1030,7 +1050,6 @@ export class TagihanReportService {
    */
   private async prepareOdooReportContext(
     warehouseId: number,
-    isOut: boolean,
     forceRelogin = false,
   ): Promise<OdooReportRequestContext> {
     const odooAccount = await this.prisma.odooAccount.findFirst({
@@ -1121,9 +1140,6 @@ export class TagihanReportService {
       uid,
       userContext,
       allowedCompanyIds,
-      reportTemplate: isOut
-        ? 'bulog_stock.bulog_picking_operation_template'
-        : 'stock.report_deliveryslip',
     };
   }
 
@@ -1134,8 +1150,9 @@ export class TagihanReportService {
   private async fetchOdooPickingPdf(
     ctx: OdooReportRequestContext,
     pickingId: number,
+    isOut: boolean,
   ): Promise<Buffer> {
-    const reportPath = `/report/pdf/${ctx.reportTemplate}/${pickingId}`;
+    const reportPath = `/report/pdf/${odooReportTemplate(isOut)}/${pickingId}`;
 
     const reportContext = {
       ...ctx.userContext,
@@ -1345,13 +1362,13 @@ export class TagihanReportService {
   async downloadOdooReportPdf(
     tagihan: any,
     onProgress?: (progress: OdooReportProgress) => Promise<void>,
+    onParts?: (parts: OdooReportPart[]) => void,
   ): Promise<Buffer> {
-    const isOut = tagihan.type === 'LOADING';
-    const isIn = tagihan.type === 'UNLOADING';
-
-    if (!isOut && !isIn) {
+    // Rebagging/Reproses mix IN and OUT documents, so the template is per document
+    const isReprocess = isReprocessTagihanType(tagihan.type);
+    if (tagihan.type !== 'LOADING' && tagihan.type !== 'UNLOADING' && !isReprocess) {
       throw new BadRequestException(
-        'Download Odoo Report hanya tersedia untuk tagihan Loading dan Unloading.',
+        'Laporan asli Odoo tidak tersedia untuk kategori tagihan ini.',
       );
     }
 
@@ -1360,7 +1377,7 @@ export class TagihanReportService {
     };
 
     // 1. Gather picking IDs from related ERP documents, preserving document order
-    const documents: { pickingId: number; name: string }[] = [];
+    const documents: { pickingId: number; name: string; isOut: boolean }[] = [];
     const seen = new Set<number>();
     for (const r of tagihan.documentReferences || []) {
       const pickingId = r.documentReference?.id || r.documentReferenceId;
@@ -1369,6 +1386,9 @@ export class TagihanReportService {
       documents.push({
         pickingId,
         name: r.documentReference?.documentNumber || `#${pickingId}`,
+        isOut: isReprocess
+          ? r.documentReference?.pickingTypeCode === 'outgoing'
+          : tagihan.type === 'LOADING',
       });
     }
 
@@ -1390,7 +1410,7 @@ export class TagihanReportService {
       currentItem: null,
     });
 
-    let ctx = await this.prepareOdooReportContext(tagihan.warehouseId, isOut);
+    let ctx = await this.prepareOdooReportContext(tagihan.warehouseId);
 
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bulog-odoo-report-'));
     try {
@@ -1415,7 +1435,7 @@ export class TagihanReportService {
           });
 
           try {
-            buffer = await this.fetchOdooPickingPdf(ctx, doc.pickingId);
+            buffer = await this.fetchOdooPickingPdf(ctx, doc.pickingId, doc.isOut);
             break;
           } catch (err: any) {
             lastError =
@@ -1430,7 +1450,7 @@ export class TagihanReportService {
                 setTimeout(resolve, ODOO_PDF_RETRY_DELAY_MS * attempt),
               );
               if (lastError.isSessionError) {
-                ctx = await this.prepareOdooReportContext(tagihan.warehouseId, isOut, true);
+                ctx = await this.prepareOdooReportContext(tagihan.warehouseId, true);
               }
             }
           }
@@ -1475,6 +1495,7 @@ export class TagihanReportService {
       // 4. Merge all processed PDFs in document order
       const merged = await PdfLibDocument.create();
       let expectedPages = 0;
+      const parts: OdooReportPart[] = [];
       for (let i = 0; i < total; i++) {
         await report({
           stage: 'MERGING',
@@ -1488,6 +1509,7 @@ export class TagihanReportService {
         const copied = await merged.copyPages(part, part.getPageIndices());
         copied.forEach((p) => merged.addPage(p));
         expectedPages += copied.length;
+        parts.push({ documentReferenceId: documents[i].pickingId, pageCount: copied.length });
       }
 
       const finalBytes = await merged.save();
@@ -1506,6 +1528,7 @@ export class TagihanReportService {
         currentItem: null,
       });
 
+      onParts?.(parts);
       return Buffer.from(finalBytes);
     } finally {
       await fs
@@ -1566,6 +1589,7 @@ export class TagihanReportService {
     let buffer: Buffer;
     let fileName: string;
     let mimeType: string;
+    let parts: OdooReportPart[] | undefined;
 
     const safeDocNumber = tagihan.documentNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
     const timestampStr = new Date().toISOString().replace(/[:.]/g, '-');
@@ -1594,6 +1618,9 @@ export class TagihanReportService {
             },
           })
           .then(() => undefined),
+        (p) => {
+          parts = p;
+        },
       );
     } else {
       throw new Error(`Tipe laporan ${reportType} tidak didukung.`);
@@ -1623,6 +1650,7 @@ export class TagihanReportService {
         mimeType,
         fileType: reportType,
         fingerprint,
+        parts: parts as unknown as Prisma.InputJsonValue | undefined,
         generatedAt: new Date(),
         jobId: jobUuid,
         uploadedById: userId,

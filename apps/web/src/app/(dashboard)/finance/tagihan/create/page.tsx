@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { ErpDocumentSelectorModal } from "@/components/finance/tagihan/ErpDocumentSelectorModal";
 import { NonCommoditySelectorModal } from "@/components/finance/tagihan/NonCommoditySelectorModal";
 import { CreateStatusModal } from "@/components/finance/tagihan/CreateStatusModal";
+import { toDateTimeLocal } from "@/lib/datetime-local";
 import { TagihanSummaryTable } from "@/components/finance/tagihan/TagihanSummaryTable";
 import { TagihanFilesManager } from "@/components/finance/tagihan/TagihanFilesManager";
 import {
@@ -49,10 +50,7 @@ export default function CreateTagihanPage() {
   const [type, setType] = useState<TagihanType>("LOADING");
   const [documentNumber, setDocumentNumber] = useState("");
   const [statusUuid, setStatusUuid] = useState<string>("");
-  const [tagihanDate, setTagihanDate] = useState(() => {
-    const now = new Date();
-    return now.toISOString().slice(0, 16); // YYYY-MM-DDTHH:mm
-  });
+  const [tagihanDate, setTagihanDate] = useState(() => toDateTimeLocal(new Date()));
   const [notes, setNotes] = useState("");
 
   // Related Documents State
@@ -274,14 +272,14 @@ export default function CreateTagihanPage() {
           className="inline-flex items-center text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition gap-1.5"
         >
           <ArrowLeft className="h-4 w-4" />
-          Kembali ke Billing Management
+          Kembali ke Billing
         </Link>
       </div>
 
       <div>
         <h1 className="text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2.5">
           <FileText className="h-7 w-7 text-emerald-600" />
-          Buat Tagihan Baru
+          New Billing
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
           Lengkapi informasi tagihan, pilih dokumen terkait, dan atur tarif unit.

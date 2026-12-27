@@ -5,6 +5,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import * as crypto from 'crypto';
 import type { TagihanAttachmentJobData } from '@/modules/document/document-generation.service';
+import { expandCostColumns } from '@/modules/document/docx-cost-columns';
 import { DocumentRenderService } from '@/modules/document/document-render.service';
 
 @Processor('document-generation')
@@ -26,6 +27,7 @@ export class DocumentProcessor extends WorkerHost {
     const { id, templateId, placeholder, attachments, userId } = job.data;
     const tagihanAttachment: TagihanAttachmentJobData | undefined =
       job.data.tagihanAttachment;
+    const costColumns: string[] | undefined = job.data.costColumns;
     this.logger.log(`Processing document generation job for ID: ${id}`);
 
     // Update status to PROCESSING (redundant but safe)
@@ -54,7 +56,10 @@ export class DocumentProcessor extends WorkerHost {
       // Compile Main Template
       this.logger.log('Compiling main template DOCX...');
       await this.setProgress(id, 20, 'RENDERING');
-      const mainDocxBuffer = this.renderService.compileDocx(mainTemplateBuffer, placeholder);
+      const mainDocxBuffer = this.renderService.compileDocx(
+        costColumns?.length ? expandCostColumns(mainTemplateBuffer, costColumns) : mainTemplateBuffer,
+        placeholder,
+      );
 
       // Convert Main DOCX to PDF
       this.logger.log('Converting main DOCX to PDF...');

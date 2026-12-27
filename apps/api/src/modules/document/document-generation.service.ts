@@ -38,6 +38,8 @@ export interface DocumentGenerationJobData {
   userId: number;
   warehouseId?: number | null;
   tagihanAttachment?: TagihanAttachmentJobData;
+  /** Cost component names; repeats the cost column of a Tanda Terima template */
+  costColumns?: string[];
 }
 
 @Injectable()
@@ -187,6 +189,7 @@ export class DocumentGenerationService {
         tagihanId: number;
         tagihanPurpose: TagihanDocumentPurpose;
         inputSnapshot: Prisma.InputJsonValue;
+        documentReferenceId?: number;
       };
     },
   ) {
@@ -203,6 +206,7 @@ export class DocumentGenerationService {
         warehouseId: params.warehouseId,
         tagihanId: params.tagihan?.tagihanId,
         tagihanPurpose: params.tagihan?.tagihanPurpose,
+        documentReferenceId: params.tagihan?.documentReferenceId,
         inputSnapshot:
           params.tagihan?.inputSnapshot ??
           (params.inputSnapshot as unknown as Prisma.InputJsonValue | undefined),
@@ -224,6 +228,7 @@ export class DocumentGenerationService {
         userId: payload.userId,
         warehouseId: payload.warehouseId,
         tagihanAttachment: payload.tagihanAttachment,
+        costColumns: payload.costColumns,
       },
       {
         removeOnComplete: true,

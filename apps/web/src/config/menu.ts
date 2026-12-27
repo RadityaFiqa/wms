@@ -57,12 +57,12 @@ export const menuGroups: MenuGroup[] = [
     ],
   },
   {
-    title: "Inventory Management",
+    title: "Inventory",
     description: "Kelola stok barang, mutasi persediaan, stock opname, dan sinkronisasi ERP.",
     items: [
       {
-        name: "Inventory",
-        description: "Lihat status persediaan barang, detail quants lokasi",
+        name: "Stock Overview",
+        description: "Lihat stok barang terkini beserta rinciannya per lokasi.",
         href: "/inventory",
         icon: Boxes,
         color: "text-blue-600 bg-blue-50 border-blue-100 dark:bg-blue-950/20 dark:border-blue-900/30",
@@ -72,7 +72,7 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "Kartu Tumpukan",
+        name: "Stack Cards",
         description: "Lihat dan kelola detail kartu tumpukan per lokasi/tumpukan.",
         href: "/manage-kartu-tumpukan",
         icon: ClipboardList,
@@ -83,7 +83,7 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "Laporan Mutasi",
+        name: "Stock Move. Report",
         description: "Unduh data masuk, keluar, stok persediaan harian, dan drill-down transaksi terkait.",
         href: "/reports",
         icon: BarChart3,
@@ -94,12 +94,12 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "Visualization",
+        name: "Stock Analytics",
         description: "Pantau tren barang masuk dan keluar, serta asal stok di tiap tumpukan.",
         href: "/analytics",
         icon: LineChart,
         color: "text-indigo-600 bg-indigo-50 border-indigo-100 dark:bg-indigo-950/20 dark:border-indigo-900/30",
-        btnText: "Buka Visualization",
+        btnText: "Buka Analitik",
         permissionSubject: "Report",
         permissionAction: "read",
         priority: true,
@@ -116,7 +116,7 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "Rekonsiliasi ERP",
+        name: "Stock Reconciliation",
         description: "Pantau perbedaan kuantitas stok antara sistem ERP dengan pergerakan gate fisik.",
         href: "/reconciliation",
         icon: Scale,
@@ -133,7 +133,7 @@ export const menuGroups: MenuGroup[] = [
     description: "Kelola proses keluar masuk kendaraan logistik di gerbang gudang.",
     items: [
       {
-        name: "Pending Operation",
+        name: "Pending Operations",
         description: "Monitor daftar produk yang belum selesai diambil dari gudang dan sisa realisasi dokumen ERP.",
         href: "/pending-operations",
         icon: ClipboardList,
@@ -144,7 +144,7 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "Gate Operation",
+        name: "Gate Operations",
         description: "Pendaftaran cargo masuk dan keluar gerbang, pencatatan plat nomor, dan supir truk.",
         href: "/gate-operations",
         icon: Truck,
@@ -155,8 +155,8 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Verifikasi Gate",
-        description: "Audit dan verifikasi muatan truk masuk/keluar, dan tautkan to referensi ERP transfer.",
+        name: "Gate Verification",
+        description: "Audit dan verifikasi muatan truk masuk/keluar, dan tautkan ke referensi ERP transfer.",
         href: "/gate-verification",
         icon: ClipboardCheck,
         color: "text-teal-600 bg-teal-50 border-teal-100 dark:bg-teal-950/20 dark:border-teal-900/30",
@@ -168,11 +168,11 @@ export const menuGroups: MenuGroup[] = [
     ],
   },
   {
-    title: "Document Management",
+    title: "Documents",
     description: "Kelola dokumen referensi ERP dan dokumen yang telah ditandatangani secara digital.",
     items: [
       {
-        name: "ERP Document",
+        name: "ERP Documents",
         description: "Sinkronisasi daftar PO, SO, dan Surat Jalan resmi untuk pencocokan cargo.",
         href: "/erp-documents",
         icon: FileText,
@@ -183,7 +183,7 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Signed Document",
+        name: "Signed Documents",
         description: "Lihat dan kelola dokumen pengiriman yang telah ditandatangani secara elektronik (digital signature).",
         href: "/signed-documents",
         icon: FileCheck,
@@ -194,7 +194,7 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Template Dokumen",
+        name: "Document Templates",
         description: "Kelola template dokumen Word (.docx) dan Document Assembly.",
         href: "/document-templates",
         icon: FileText,
@@ -205,7 +205,7 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Generate Dokumen",
+        name: "Generate Document",
         description: "Buat dokumen baru dari template atau lihat riwayat generate dokumen.",
         href: "/document-generator",
         icon: ClipboardList,
@@ -218,11 +218,11 @@ export const menuGroups: MenuGroup[] = [
     ],
   },
   {
-    title: "Finance Management",
+    title: "Finance",
     description: "Kelola dokumen penagihan dan Purchase Order Non Commodity.",
     items: [
       {
-        name: "Billing Management",
+        name: "Billing",
         description: "Kelola data tagihan jasa pergudangan, dokumen ERP & non-commodity.",
         href: "/finance/tagihan",
         icon: ReceiptText,
@@ -233,7 +233,7 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "PO Document",
+        name: "Non-Commodity POs",
         description: "Daftar dan detail Purchase Order Non Commodity dari Odoo ERP.",
         href: "/finance/non-commodity-documents",
         icon: Receipt,
@@ -244,7 +244,7 @@ export const menuGroups: MenuGroup[] = [
         priority: true,
       },
       {
-        name: "Labor Management",
+        name: "Labor Data",
         description: "Kelola data buruh gudang beserta foto KTP untuk tanda terima upah.",
         href: "/finance/buruh",
         icon: HardHat,
@@ -257,11 +257,11 @@ export const menuGroups: MenuGroup[] = [
     ],
   },
   {
-    title: "Administration / Management",
+    title: "Administration",
     description: "Kelola data master, konfigurasi sistem, audit log, dan perizinan user.",
     items: [
       {
-        name: "User Management",
+        name: "Users",
         description: "Kelola akun staf gudang, atur status aktif, dan batasi akses gudang tertentu.",
         href: "/users",
         icon: Users,
@@ -284,8 +284,8 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Master Data",
-        description: "Kelola data master gudang aktif, kapasitas tampung, serta detail koordinat.",
+        name: "Warehouses",
+        description: "Kelola data gudang aktif, kapasitas tampung, serta detail koordinat.",
         href: "/warehouses",
         icon: Warehouse,
         color: "text-indigo-650 bg-indigo-50 border-indigo-100 dark:bg-indigo-950/20 dark:border-indigo-900/30",
@@ -294,8 +294,8 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "SPK Perawatan",
-        description: "Usulan spraying, fumigasi, dan fogging dari Odoo beserta tumpukan terkait.",
+        name: "Treatment Orders",
+        description: "SPK Perawatan: usulan spraying, fumigasi, dan fogging dari Odoo beserta tumpukan terkait.",
         href: "/spk-perawatan",
         icon: SprayCan,
         color: "text-lime-600 bg-lime-50 border-lime-100 dark:bg-lime-950/20 dark:border-lime-900/30",
@@ -305,7 +305,7 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Odoo Settings",
+        name: "Odoo Integration",
         description: "Atur parameter sinkronisasi API, host endpoint ERP Odoo, dan credentials.",
         href: "/odoo",
         icon: Settings,
@@ -316,7 +316,7 @@ export const menuGroups: MenuGroup[] = [
         priority: false,
       },
       {
-        name: "Audit Log",
+        name: "Audit Logs",
         description: "Pantau log aktivitas mutasi database dan aksi keamanan para pengguna sistem.",
         href: "/audit-logs",
         icon: History,

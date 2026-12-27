@@ -13,10 +13,13 @@ import {
   validateTagihanTypeRules,
   getSecondaryQty,
   getSecondaryUnit,
+  isReprocessTagihanType,
+  costComponentSubtotal,
   type CreateTagihanInput,
   type UpdateTagihanInput,
   type TagihanQueryInput,
   type TagihanType,
+  type DocumentUsage,
 } from '@bulog-wms/schema';
 import * as crypto from 'crypto';
 
@@ -252,6 +255,12 @@ export class TagihanService {
         },
         summaries: {
           orderBy: [{ documentType: 'asc' }, { uom: 'asc' }],
+        },
+        excludedItems: {
+          select: { documentReferenceItem: { select: { uuid: true } } },
+        },
+        costComponents: {
+          orderBy: { sortOrder: 'asc' },
         },
         files: {
           orderBy: { uploadedAt: 'desc' },
@@ -508,6 +517,8 @@ export class TagihanService {
       include: {
         documentReferences: true,
         summaries: true,
+        excludedItems: true,
+        costComponents: { orderBy: { sortOrder: 'asc' } },
       },
     });
 
@@ -607,11 +618,39 @@ export class TagihanService {
       }
     }
 
+    // Excluded items and the cost split only exist for Rebagging/Reproses, and
+    // exclusions only for items of the documents still linked
+    const isReprocess = isReprocessTagihanType(currentType);
+    const keptExclusions = new Set(existing.excludedItems.map((e) => e.documentReferenceItemId));
+    const excludedItemIds = new Set<number>(
+      isReprocess
+        ? selectedErpDocs
+            .flatMap((doc) => doc.items || [])
+            .filter((it: any) =>
+              dto.excludedItemUuids
+                ? dto.excludedItemUuids.includes(it.uuid)
+                : keptExclusions.has(it.id),
+            )
+            .map((it: any) => it.id)
+        : [],
+    );
+    const costComponents = (
+      isReprocess ? (dto.costComponents ?? existing.costComponents) : []
+    ).map((c, index) => ({
+      tagihanId: existing.id,
+      name: c.name,
+      quantity: c.quantity,
+      costPerUnit: c.costPerUnit,
+      subtotal: costComponentSubtotal(c.quantity, c.costPerUnit),
+      sortOrder: index,
+    }));
+
     // 4. Calculate Summaries using Secondary Quantity
     const summaryMap = new Map<string, { documentType: string; uom: string; quantity: number }>();
     for (const erpDoc of selectedErpDocs) {
       const docType = this.mapPickingTypeToDocType(erpDoc.pickingTypeCode);
       for (const item of erpDoc.items || []) {
+        if (excludedItemIds.has(item.id)) continue;
         const primaryQty = Number(item.quantity || item.productQty || 0);
         const secQty = getSecondaryQty(primaryQty, item.uom);
         const secUnit = getSecondaryUnit(item.uom).toUpperCase();
@@ -661,6 +700,11 @@ export class TagihanService {
       });
     });
 
+    // The cost split, when filled in, replaces the per-document calculation
+    if (costComponents.length > 0) {
+      calculatedTotalAmount = costComponents.reduce((sum, c) => sum + c.subtotal, 0);
+    }
+
     // 5. Status lookup
     let statusId = existing.statusId;
     if (dto.statusUuid !== undefined) {
@@ -676,12 +720,14 @@ export class TagihanService {
 
     // 6. Execute Transaction
     await this.prisma.$transaction(async (tx) => {
-      // Update Tagihan header (documentNumber and tagihanDate are strictly read-only on edit)
+      // Update Tagihan header (main info is read-only for Role Finance)
       const updateData: any = {
         statusId,
         totalAmount: Math.round(calculatedTotalAmount * 100) / 100,
       };
       if (!isFinance) {
+        if (dto.documentNumber) updateData.documentNumber = dto.documentNumber;
+        if (dto.tagihanDate) updateData.tagihanDate = new Date(dto.tagihanDate);
         if (dto.type) updateData.type = dto.type as any;
         if (dto.notes !== undefined) updateData.notes = dto.notes;
       }
@@ -752,6 +798,23 @@ export class TagihanService {
             subtotal: s.subtotal,
           })),
         });
+      }
+
+      // Replace excluded items
+      await tx.tagihanExcludedItem.deleteMany({ where: { tagihanId: existing.id } });
+      if (excludedItemIds.size > 0) {
+        await tx.tagihanExcludedItem.createMany({
+          data: Array.from(excludedItemIds).map((documentReferenceItemId) => ({
+            tagihanId: existing.id,
+            documentReferenceItemId,
+          })),
+        });
+      }
+
+      // Replace the cost split
+      await tx.tagihanCostComponent.deleteMany({ where: { tagihanId: existing.id } });
+      if (costComponents.length > 0) {
+        await tx.tagihanCostComponent.createMany({ data: costComponents });
       }
     });
 
@@ -906,6 +969,32 @@ export class TagihanService {
       fileName: file.fileName,
       mimeType: file.mimeType,
     };
+  }
+
+  /**
+   * Tagihan that already contain the given ERP documents or purchase orders.
+   */
+  async getDocumentUsage(warehouseId: number, uuids: string[]): Promise<DocumentUsage> {
+    const tagihan = { select: { uuid: true, documentNumber: true, type: true } };
+    const [erp, purchaseOrders] = await Promise.all([
+      this.prisma.tagihanDocumentReference.findMany({
+        where: { tagihan: { warehouseId }, documentReference: { uuid: { in: uuids } } },
+        orderBy: { id: 'asc' },
+        select: { documentReference: { select: { uuid: true } }, tagihan },
+      }),
+      this.prisma.tagihanNonCommodityDocument.findMany({
+        where: { tagihan: { warehouseId }, documentPurchaseOrder: { uuid: { in: uuids } } },
+        orderBy: { id: 'asc' },
+        select: { documentPurchaseOrder: { select: { uuid: true } }, tagihan },
+      }),
+    ]);
+
+    const usage: DocumentUsage = {};
+    for (const link of erp) (usage[link.documentReference.uuid] ??= []).push(link.tagihan);
+    for (const link of purchaseOrders) {
+      (usage[link.documentPurchaseOrder.uuid] ??= []).push(link.tagihan);
+    }
+    return usage;
   }
 
   /**
@@ -1081,6 +1170,8 @@ export class TagihanService {
       summaries,
       files,
       warehouse,
+      excludedItems,
+      costComponents,
       ...safeTagihan
     } = tagihan;
 
@@ -1196,6 +1287,14 @@ export class TagihanService {
       nonCommodityDocuments: safeNonCommodityDocs,
       manualDocuments: safeManualDocs,
       summaries: safeSummaries,
+      excludedItemUuids: (excludedItems || []).map((e: any) => e.documentReferenceItem.uuid),
+      costComponents: (costComponents || []).map((c: any) => ({
+        uuid: c.uuid,
+        name: c.name,
+        quantity: c.quantity,
+        costPerUnit: c.costPerUnit,
+        subtotal: c.subtotal,
+      })),
       files: safeFiles,
     };
   }

@@ -10,28 +10,48 @@ import { StorageService } from '@/modules/storage/storage.service';
 import { DocumentGenerationService } from '@/modules/document/document-generation.service';
 import { BURUH_ORDER_BY } from '@/modules/buruh/buruh-order.utils';
 import {
-  TAGIHAN_EDITABLE_KEYS,
   TAGIHAN_PURPOSE_LABELS,
+  TAGIHAN_QUANTITY_KEY,
+  TAGIHAN_RATE_KEY,
   allocationDifference,
   canonicalTagihanKey,
   checkTagihanTemplateTags,
+  editableTagihanKeys,
   expandToTemplateKeys,
   formatBulanTahunId,
   formatNumberId,
   formatPeriodeId,
   formatTanggalId,
   getSecondaryQty,
+  isReprocessTagihanType,
+  parseNumberId,
+  rateForQuantity,
   suggestNextNomorSurat,
   terbilangRupiah,
   toRupiahInteger,
   type GenerateSuratPermohonanInput,
   type GenerateTandaTerimaInput,
+  type BeritaAcaraFields,
+  type FormKualitasFields,
+  type GenerateBeritaAcaraInput,
+  type GenerateFormKualitasInput,
+  type QuantityPurpose,
+  type TagihanDocumentComponent,
   type TagihanDocumentPrefill,
   type TagihanDocumentPurpose,
   type TagihanDocumentTemplateOption,
   type TagihanGeneratedDocumentItem,
 } from '@bulog-wms/schema';
 import type { Prisma } from '@prisma/client';
+import { templatePlaceholderKeys } from '@/modules/document/template-placeholder-keys';
+import {
+  beritaAcaraDefaults,
+  beritaAcaraValues,
+  formKualitasDefaults,
+  formKualitasValues,
+  productTitle,
+  receivingDocuments,
+} from '@/modules/tagihan/reprocess-document.builder';
 
 // A PROCESSING generation without a heartbeat for this long is treated as stuck
 const STUCK_AFTER_MS = 10 * 60 * 1000;
@@ -39,21 +59,34 @@ const STUCK_AFTER_MS = 10 * 60 * 1000;
 // Remembered per warehouse from the last Tanda Terima
 const TT_REMEMBERED_KEYS = ['nama_gudang', 'kanwil', 'kota', 'kepala_gudang'];
 
+const FILE_PREFIX: Record<TagihanDocumentPurpose, string> = {
+  SURAT_PERMOHONAN: 'Surat_Permohonan',
+  TANDA_TERIMA: 'Tanda_Terima',
+  BERITA_ACARA_RAMPUNG: 'BA_Rampung',
+  FORM_KUALITAS: 'Form_Kualitas',
+};
+
 // Odoo product names carry an internal code prefix, e.g. "[A0080037Z] JAGUNG ..."
 const productLabel = (name: string) => name.replace(/^\[[^\]]*\]\s*/, '').trim();
 
 type TagihanForDocuments = Prisma.TagihanGetPayload<{
   include: {
     summaries: true;
-    warehouse: { select: { name: true } };
+    costComponents: true;
+    excludedItems: { select: { documentReferenceItemId: true } };
+    warehouse: { select: { name: true; address: true } };
     documentReferences: {
       include: {
         documentReference: {
           select: {
+            id: true;
+            uuid: true;
+            documentNumber: true;
+            pickingTypeCode: true;
             dateDone: true;
             scheduledDate: true;
             refFax: true;
-            items: { select: { productName: true; uom: true } };
+            items: { select: { id: true; productName: true; uom: true; quantity: true } };
           };
         };
       };
@@ -100,7 +133,7 @@ export class TagihanDocumentService {
         placeholderSchema: placeholders,
         customKeys: checkTagihanTemplateTags(
           purpose,
-          placeholders.map((p) => p.key),
+          templatePlaceholderKeys(placeholders),
         ).customKeys,
       };
     });
@@ -121,7 +154,11 @@ export class TagihanDocumentService {
     if (purpose === 'SURAT_PERMOHONAN') {
       return this.prefillSuratPermohonan(tagihan, timeZone, templateUuid);
     }
-    return this.prefillTandaTerima(tagihan, timeZone);
+    if (purpose === 'TANDA_TERIMA') return this.prefillTandaTerima(tagihan, timeZone);
+    this.assertReprocess(tagihan);
+    return purpose === 'BERITA_ACARA_RAMPUNG'
+      ? this.prefillBeritaAcara(tagihan, timeZone)
+      : this.prefillFormKualitas(tagihan, timeZone);
   }
 
   async generateSuratPermohonan(
@@ -151,6 +188,10 @@ export class TagihanDocumentService {
       prefill.editableKeys,
       this.templateCustomKeys(template, 'SURAT_PERMOHONAN'),
     );
+    this.applyEditedQuantity('SURAT_PERMOHONAN', prefill.values, values, tagihan.totalAmount);
+    if (body.rincianKuantum && isReprocessTagihanType(tagihan.type)) {
+      values.rincian = this.applyRincianQuantities(prefill.values.rincian, body.rincianKuantum);
+    }
     const nomorSurat = String(values.nomor_surat || '').trim();
     if (!nomorSurat) {
       throw new BadRequestException('Nomor surat wajib diisi.');
@@ -177,26 +218,7 @@ export class TagihanDocumentService {
   ) {
     const tagihan = await this.findTagihanForDocuments(warehouseId, tagihanUuid);
 
-    let templateUuid = body.templateUuid;
-    if (!templateUuid) {
-      const [first] = await this.findMatchingTemplates(
-        warehouseId,
-        tagihan.type,
-        'TANDA_TERIMA',
-      );
-      if (!first) {
-        throw new BadRequestException(
-          'Belum ada template Tanda Terima aktif untuk gudang dan tipe tagihan ini.',
-        );
-      }
-      templateUuid = first.uuid;
-    }
-    const template = await this.findAllowedTemplate(
-      warehouseId,
-      tagihan.type,
-      'TANDA_TERIMA',
-      templateUuid,
-    );
+    const template = await this.resolveTemplate(tagihan, 'TANDA_TERIMA', body.templateUuid);
 
     const totalPayment = toRupiahInteger(tagihan.totalAmount);
     if (totalPayment <= 0) {
@@ -240,21 +262,35 @@ export class TagihanDocumentService {
       prefill.editableKeys,
       this.templateCustomKeys(template, 'TANDA_TERIMA'),
     );
+    this.applyEditedQuantity('TANDA_TERIMA', prefill.values, editable, totalPayment);
 
     const mandorName =
       prefill.workers?.find((w) => w.isMandor)?.name ??
       nameByUuid.get(body.remainderBuruhUuid) ??
       '';
-    const amountByUuid = new Map(body.recipients.map((r) => [r.buruhUuid, r.amount]));
+    const components = this.resolveCostColumns(
+      prefill.components ?? [],
+      body,
+      this.templateKeys(template),
+    );
+    const recipientByUuid = new Map(body.recipients.map((r) => [r.buruhUuid, r]));
     const orderedRecipients = buruhs.map((b) => ({
       buruhUuid: b.uuid,
-      amount: amountByUuid.get(b.uuid) ?? 0,
+      amount: recipientByUuid.get(b.uuid)?.amount ?? 0,
+      componentAmounts: recipientByUuid.get(b.uuid)?.componentAmounts ?? [],
     }));
+    // {penyaluran_1}, {penyaluran_2}, ... match the columns added to the template
+    const numbered = (key: string, items: string[]) =>
+      Object.fromEntries(items.map((value, i) => [`${key}_${i + 1}`, value]));
     const rows = orderedRecipients.map((r, i) => ({
       no: i + 1,
       nama: nameByUuid.get(r.buruhUuid),
       penyaluran: formatNumberId(r.amount),
       diterima: formatNumberId(r.amount),
+      ...numbered(
+        'penyaluran',
+        components.map((_, c) => formatNumberId(r.componentAmounts[c])),
+      ),
       ganjil: (i + 1) % 2 === 1,
     }));
     const values = {
@@ -264,6 +300,10 @@ export class TagihanDocumentService {
       total_penyaluran: formatNumberId(totalPayment),
       total_diterima: formatNumberId(totalPayment),
       mandor: mandorName,
+      ...numbered('tonase', components.map((c) => c.kuantum)),
+      ...numbered('upah_per_kg', components.map((c) => c.upahPerKg)),
+      ...numbered('total_upah', components.map((c) => formatNumberId(c.amount))),
+      ...numbered('total_penyaluran', components.map((c) => formatNumberId(c.amount))),
     };
 
     return this.startGeneration({
@@ -273,19 +313,95 @@ export class TagihanDocumentService {
       userId,
       warehouseId,
       documentNumber: tagihan.documentNumber,
+      costColumns: components.map((c) => c.name),
       values,
       snapshot: {
         values,
         templateVersion: template.version,
         totalPayment,
         remainderBuruhUuid: body.remainderBuruhUuid,
+        components: components.map((c) => ({ ...c })),
         recipients: orderedRecipients.map((r) => ({
           buruhUuid: r.buruhUuid,
           name: nameByUuid.get(r.buruhUuid),
           amount: r.amount,
+          componentAmounts: r.componentAmounts,
         })),
       },
     });
+  }
+
+  async generateBeritaAcara(
+    warehouseId: number,
+    tagihanUuid: string,
+    body: GenerateBeritaAcaraInput,
+    userId: number,
+  ) {
+    const tagihan = await this.findTagihanForDocuments(warehouseId, tagihanUuid);
+    this.assertReprocess(tagihan);
+    const { templateUuid, ...fields } = body;
+    const template = await this.resolveTemplate(tagihan, 'BERITA_ACARA_RAMPUNG', templateUuid);
+    const values = beritaAcaraValues(fields, tagihan.type);
+
+    return this.startGeneration({
+      tagihan,
+      template,
+      purpose: 'BERITA_ACARA_RAMPUNG',
+      userId,
+      warehouseId,
+      documentNumber: fields.nomorBa,
+      values: { ...this.blankCustomValues(template, 'BERITA_ACARA_RAMPUNG'), ...values },
+      snapshot: { fields, values, templateVersion: template.version },
+    });
+  }
+
+  /** One Form Kualitas per receiving document; a failure does not stop the others */
+  async generateFormKualitas(
+    warehouseId: number,
+    tagihanUuid: string,
+    body: GenerateFormKualitasInput,
+    userId: number,
+  ) {
+    const tagihan = await this.findTagihanForDocuments(warehouseId, tagihanUuid);
+    this.assertReprocess(tagihan);
+    const template = await this.resolveTemplate(tagihan, 'FORM_KUALITAS', body.templateUuid);
+
+    const receiving = new Map(
+      receivingDocuments(tagihan.documentReferences.map((l) => l.documentReference)).map((d) => [d.uuid, d]),
+    );
+    const forms = body.forms.map(({ documentReferenceUuid, ...fields }) => {
+      const document = receiving.get(documentReferenceUuid);
+      if (!document) {
+        throw new BadRequestException(
+          'Sebagian dokumen penerimaan tidak lagi terkait dengan tagihan ini. Buka ulang form.',
+        );
+      }
+      return { document, fields };
+    });
+
+    const failed: Array<{ documentNumber: string; message: string }> = [];
+    let lastError: unknown;
+    for (const { document, fields } of forms) {
+      const values = formKualitasValues(fields);
+      try {
+        await this.startGeneration({
+          tagihan,
+          template,
+          purpose: 'FORM_KUALITAS',
+          userId,
+          warehouseId,
+          documentNumber: fields.nomor || document.documentNumber,
+          documentReference: document,
+          values: { ...this.blankCustomValues(template, 'FORM_KUALITAS'), ...values },
+          snapshot: { fields, values, templateVersion: template.version },
+        });
+      } catch (err: any) {
+        lastError = err;
+        failed.push({ documentNumber: document.documentNumber, message: err.message });
+      }
+    }
+    if (failed.length === forms.length) throw lastError;
+    return { started: forms.length - failed.length, failed };
   }
 
   /**
@@ -310,6 +426,7 @@ export class TagihanDocumentService {
       include: {
         template: { select: { name: true, version: true } },
         generator: { select: { name: true } },
+        documentReference: { select: { uuid: true } },
         tagihanFiles: {
           select: { uuid: true, fileName: true, mimeType: true },
           orderBy: { id: 'asc' },
@@ -330,6 +447,7 @@ export class TagihanDocumentService {
       template: d.template,
       generator: d.generator,
       files: d.tagihanFiles,
+      documentReferenceUuid: d.documentReference?.uuid ?? null,
     }));
   }
 
@@ -380,19 +498,26 @@ export class TagihanDocumentService {
     userId: number;
     warehouseId: number;
     documentNumber: string;
+    costColumns?: string[];
     values: Record<string, any>;
     snapshot: Record<string, any>;
+    /** Form Kualitas: receiving documents are generated independently */
+    documentReference?: { id: number; documentNumber: string };
   }) {
-    const { tagihan, template, purpose } = params;
+    const { tagihan, template, purpose, documentReference } = params;
+    const subject = [TAGIHAN_PURPOSE_LABELS[purpose], documentReference?.documentNumber]
+      .filter(Boolean)
+      .join(' ');
     await this.failStuckGenerations(tagihan.id);
 
     const record = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${tagihan.id}::int, hashtext(${`TAGIHAN_DOC_${purpose}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${tagihan.id}::int, hashtext(${`TAGIHAN_DOC_${purpose}_${documentReference?.id ?? ''}`}))`;
 
       const running = await tx.documentGenerated.findFirst({
         where: {
           tagihanId: tagihan.id,
           tagihanPurpose: purpose,
+          documentReferenceId: documentReference?.id ?? null,
           status: 'PROCESSING',
           deletedAt: null,
         },
@@ -400,13 +525,13 @@ export class TagihanDocumentService {
       });
       if (running) {
         throw new ConflictException(
-          `${TAGIHAN_PURPOSE_LABELS[purpose]} untuk tagihan ini sedang diproses. Tunggu hingga selesai.`,
+          `${subject} untuk tagihan ini sedang diproses. Tunggu hingga selesai.`,
         );
       }
 
       return this.documentGeneration.createGenerationRecord(tx, {
         template,
-        title: `${TAGIHAN_PURPOSE_LABELS[purpose]} ${tagihan.type} - ${tagihan.documentNumber}`,
+        title: `${subject} ${tagihan.type} - ${tagihan.documentNumber}`,
         documentNumber: params.documentNumber,
         userId: params.userId,
         warehouseId: params.warehouseId,
@@ -414,6 +539,7 @@ export class TagihanDocumentService {
           tagihanId: tagihan.id,
           tagihanPurpose: purpose,
           inputSnapshot: params.snapshot as Prisma.InputJsonValue,
+          documentReferenceId: documentReference?.id,
         },
       });
     });
@@ -430,11 +556,19 @@ export class TagihanDocumentService {
         ),
         userId: params.userId,
         warehouseId: params.warehouseId,
+        costColumns: params.costColumns,
         tagihanAttachment: {
           tagihanId: tagihan.id,
           tagihanUuid: tagihan.uuid,
           fileType: purpose,
-          fileBaseName: `${purpose === 'SURAT_PERMOHONAN' ? 'Surat_Permohonan' : 'Tanda_Terima'}_${tagihan.type}_${tagihan.documentNumber}`,
+          fileBaseName: [
+            FILE_PREFIX[purpose],
+            tagihan.type,
+            tagihan.documentNumber,
+            documentReference?.documentNumber,
+          ]
+            .filter(Boolean)
+            .join('_'),
         },
       });
     } catch (err: any) {
@@ -493,8 +627,47 @@ export class TagihanDocumentService {
     return merged;
   }
 
+  /**
+   * An edited quantity only changes the printed document: the amount stays, so
+   * the rate follows.
+   */
+  private applyEditedQuantity(
+    purpose: QuantityPurpose,
+    prefilled: Record<string, any>,
+    values: Record<string, any>,
+    amount: number,
+  ) {
+    const key = TAGIHAN_QUANTITY_KEY[purpose];
+    if (values[key] === prefilled[key]) return;
+    const edited = this.reformatQuantity(values[key], amount);
+    values[key] = edited.quantity;
+    values[TAGIHAN_RATE_KEY[purpose]] = edited.rate;
+  }
+
+  private applyRincianQuantities(rows: Array<Record<string, any>>, quantities: string[]) {
+    if (quantities.length !== rows.length) {
+      throw new BadRequestException('Rincian tagihan sudah berubah. Buka ulang form generate.');
+    }
+    return rows.map((row, i) => {
+      if (quantities[i].trim() === row.kuantum) return row;
+      const edited = this.reformatQuantity(quantities[i], parseNumberId(row.jumlah) ?? 0);
+      return { ...row, kuantum: edited.quantity, biaya: edited.rate };
+    });
+  }
+
+  private reformatQuantity(input: unknown, amount: number) {
+    const rate = rateForQuantity(toRupiahInteger(amount), input);
+    const quantity = parseNumberId(input);
+    if (rate === null || quantity === null) {
+      throw new BadRequestException(
+        'Kuantum harus lebih dari 0 dengan format angka Indonesia, misalnya 49.500 atau 49.500,5.',
+      );
+    }
+    return { quantity: formatNumberId(quantity, 2), rate };
+  }
+
   private templateKeys(template: { placeholderSchema: Prisma.JsonValue }): string[] {
-    return ((template.placeholderSchema as any[]) || []).map((p) => p.key);
+    return templatePlaceholderKeys(template.placeholderSchema);
   }
 
   private templateCustomKeys(
@@ -547,7 +720,7 @@ export class TagihanDocumentService {
 
     return {
       purpose: 'SURAT_PERMOHONAN',
-      editableKeys: TAGIHAN_EDITABLE_KEYS.SURAT_PERMOHONAN,
+      editableKeys: editableTagihanKeys('SURAT_PERMOHONAN', tagihan.type),
       values: {
         nomor_surat: suggestNextNomorSurat(lastSurat?.documentNumber),
         nomor_sdi: tagihan.documentNumber,
@@ -558,18 +731,26 @@ export class TagihanDocumentService {
         kuantum: formatNumberId(metrics.kuantumKg, 2),
         satuan: 'Kg',
         biaya: formatNumberId(metrics.ratePerKg, 2),
-        jumlah: formatNumberId(metrics.subtotal),
+        jumlah: formatNumberId(metrics.total),
         total: formatNumberId(metrics.total),
         terbilang: terbilangRupiah(metrics.total),
-        rincian: tagihan.summaries.map((s) => ({
-          // Summary UOMs don't always match ERP item UOMs; fall back to all products
-          komoditas:
-            Array.from(productsByUom.get(s.uom) ?? []).join(', ') || metrics.komoditas,
-          kuantum: formatNumberId(s.quantity, 2),
-          satuan: s.uom,
-          biaya: formatNumberId(s.costPerUnit, 2),
-          jumlah: formatNumberId(toRupiahInteger(s.subtotal)),
-        })),
+        rincian: tagihan.costComponents.length
+          ? tagihan.costComponents.map((c) => ({
+              komoditas: c.name,
+              kuantum: formatNumberId(c.quantity, 2),
+              satuan: 'Kg',
+              biaya: formatNumberId(c.costPerUnit, 2),
+              jumlah: formatNumberId(c.subtotal),
+            }))
+          : tagihan.summaries.map((s) => ({
+              // Summary UOMs don't always match ERP item UOMs; fall back to all products
+              komoditas:
+                Array.from(productsByUom.get(s.uom) ?? []).join(', ') || metrics.komoditas,
+              kuantum: formatNumberId(s.quantity, 2),
+              satuan: s.uom,
+              biaya: formatNumberId(s.costPerUnit, 2),
+              jumlah: formatNumberId(toRupiahInteger(s.subtotal)),
+            })),
       },
     };
   }
@@ -608,8 +789,15 @@ export class TagihanDocumentService {
 
     return {
       purpose: 'TANDA_TERIMA',
-      editableKeys: TAGIHAN_EDITABLE_KEYS.TANDA_TERIMA,
+      editableKeys: editableTagihanKeys('TANDA_TERIMA', tagihan.type),
       totalPayment: metrics.total,
+      components: tagihan.costComponents.map((c) => ({
+        uuid: c.uuid,
+        name: c.name,
+        kuantum: formatNumberId(c.quantity, 2),
+        upahPerKg: formatNumberId(c.costPerUnit, 2),
+        amount: toRupiahInteger(c.subtotal),
+      })),
       workers,
       defaultRemainderBuruhUuid: mandor?.uuid ?? workers[0]?.uuid ?? null,
       values: {
@@ -628,13 +816,128 @@ export class TagihanDocumentService {
     };
   }
 
+  private async prefillBeritaAcara(
+    tagihan: TagihanForDocuments,
+    timeZone: string,
+  ): Promise<TagihanDocumentPrefill> {
+    const [own, last, lastTandaTerima] = await Promise.all([
+      this.lastSnapshot<{ fields?: BeritaAcaraFields }>({
+        tagihanId: tagihan.id,
+        tagihanPurpose: 'BERITA_ACARA_RAMPUNG',
+      }),
+      this.lastSnapshot<{ fields?: BeritaAcaraFields }>({
+        warehouseId: tagihan.warehouseId,
+        tagihanPurpose: 'BERITA_ACARA_RAMPUNG',
+      }),
+      this.lastSnapshot<{ values?: Record<string, string> }>({
+        warehouseId: tagihan.warehouseId,
+        tagihanPurpose: 'TANDA_TERIMA',
+      }),
+    ]);
+    const receipt = lastTandaTerima?.values ?? {};
+    const defaults = beritaAcaraDefaults(
+      tagihan.documentReferences.map((l) => l.documentReference),
+      {
+        gudang: last?.fields?.rincian[0]?.gudang || productTitle(tagihan.warehouse.name),
+        kanwil: last?.fields?.kanwil || (receipt.kanwil ? productTitle(receipt.kanwil) : ''),
+        pemimpin: last?.fields?.pemimpin ?? '',
+        kota: last?.fields?.kota || receipt.kota || '',
+        fallbackDate: tagihan.tagihanDate,
+        timeZone,
+      },
+    );
+    return {
+      purpose: 'BERITA_ACARA_RAMPUNG',
+      editableKeys: [],
+      values: {},
+      // Making it again keeps its number and dates; quantities follow the Tagihan
+      beritaAcara: own?.fields
+        ? {
+            ...defaults,
+            nomorBa: own.fields.nomorBa,
+            tanggal: own.fields.tanggal,
+            tanggalTtd: own.fields.tanggalTtd,
+          }
+        : defaults,
+    };
+  }
+
+  private async prefillFormKualitas(
+    tagihan: TagihanForDocuments,
+    timeZone: string,
+  ): Promise<TagihanDocumentPrefill> {
+    const [previous, last] = await Promise.all([
+      this.prisma.documentGenerated.findMany({
+        where: { tagihanId: tagihan.id, tagihanPurpose: 'FORM_KUALITAS', deletedAt: null },
+        orderBy: { id: 'asc' },
+        select: { documentReferenceId: true, inputSnapshot: true },
+      }),
+      this.lastSnapshot<{ fields?: FormKualitasFields }>({
+        warehouseId: tagihan.warehouseId,
+        tagihanPurpose: 'FORM_KUALITAS',
+      }),
+    ]);
+    // Later runs overwrite earlier ones
+    const entered = new Map(
+      previous.map((p) => [p.documentReferenceId, (p.inputSnapshot as { fields?: FormKualitasFields } | null)?.fields]),
+    );
+
+    return {
+      purpose: 'FORM_KUALITAS',
+      editableKeys: [],
+      values: {},
+      forms: receivingDocuments(tagihan.documentReferences.map((l) => l.documentReference)).map((doc) => ({
+        documentReferenceUuid: doc.uuid,
+        documentNumber: doc.documentNumber,
+        fields:
+          entered.get(doc.id) ??
+          formKualitasDefaults(doc, {
+            lokasi: last?.fields?.lokasi || tagihan.warehouse.address || '',
+            petugas: last?.fields?.petugas ?? '',
+            fallbackDate: tagihan.tagihanDate,
+            timeZone,
+          }),
+      })),
+    };
+  }
+
+  private async lastSnapshot<T>(where: Prisma.DocumentGeneratedWhereInput): Promise<T | null> {
+    const doc = await this.prisma.documentGenerated.findFirst({
+      where: { ...where, deletedAt: null },
+      orderBy: { generatedAt: 'desc' },
+      select: { inputSnapshot: true },
+    });
+    return (doc?.inputSnapshot as T | undefined) ?? null;
+  }
+
+  private assertReprocess(tagihan: { type: string }) {
+    if (!isReprocessTagihanType(tagihan.type)) {
+      throw new BadRequestException('Dokumen ini hanya untuk tagihan Rebagging dan Reproses.');
+    }
+  }
+
+  /** Tags outside the contract have no input in the typed forms, so they print empty */
+  private blankCustomValues(
+    template: { placeholderSchema: Prisma.JsonValue },
+    purpose: TagihanDocumentPurpose,
+  ): Record<string, string> {
+    return Object.fromEntries(this.templateCustomKeys(template, purpose).map((k) => [k, '']));
+  }
+
   private computeMetrics(tagihan: TagihanForDocuments, timeZone: string) {
-    const kuantumKg = tagihan.summaries.reduce(
+    // Rebagging/Reproses: IN is the result of OUT, so counting both would double
+    // the quantity, and sacks or sheets are not weight. Without OUT documents, IN
+    // is all there is.
+    let weighed = tagihan.summaries;
+    if (isReprocessTagihanType(tagihan.type)) {
+      const inKg = weighed.filter((s) => s.uom.toUpperCase() === 'KG');
+      if (inKg.length) weighed = inKg;
+      const out = weighed.filter((s) => s.documentType === 'OUT');
+      if (out.length) weighed = out;
+    }
+    const kuantumKg = weighed.reduce(
       (sum, s) => sum + getSecondaryQty(s.quantity, s.uom),
       0,
-    );
-    const subtotal = toRupiahInteger(
-      tagihan.summaries.reduce((sum, s) => sum + s.subtotal, 0),
     );
     const total = toRupiahInteger(tagihan.totalAmount);
 
@@ -653,7 +956,6 @@ export class TagihanDocumentService {
 
     return {
       kuantumKg,
-      subtotal,
       total,
       ratePerKg: kuantumKg > 0 ? total / kuantumKg : 0,
       periode,
@@ -684,15 +986,22 @@ export class TagihanDocumentService {
       where: { uuid, warehouseId },
       include: {
         summaries: true,
-        warehouse: { select: { name: true } },
+        costComponents: { orderBy: { sortOrder: 'asc' } },
+        excludedItems: { select: { documentReferenceItemId: true } },
+        warehouse: { select: { name: true, address: true } },
         documentReferences: {
+          orderBy: { id: 'asc' },
           include: {
             documentReference: {
               select: {
+                id: true,
+                uuid: true,
+                documentNumber: true,
+                pickingTypeCode: true,
                 dateDone: true,
                 scheduledDate: true,
                 refFax: true,
-                items: { select: { productName: true, uom: true } },
+                items: { select: { id: true, productName: true, uom: true, quantity: true } },
               },
             },
           },
@@ -702,7 +1011,70 @@ export class TagihanDocumentService {
     if (!tagihan) {
       throw new NotFoundException('Data Tagihan tidak ditemukan.');
     }
+
+    // Items left out of the bill must not appear in its documents either
+    const excluded = new Set(tagihan.excludedItems.map((e) => e.documentReferenceItemId));
+    for (const { documentReference } of tagihan.documentReferences) {
+      documentReference.items = documentReference.items.filter((it) => !excluded.has(it.id));
+    }
     return tagihan;
+  }
+
+  /**
+   * Check the per-component allocation against the current cost split and apply
+   * edited quantities. Returns no columns for an unsplit Tagihan.
+   */
+  private resolveCostColumns(
+    components: TagihanDocumentComponent[],
+    body: GenerateTandaTerimaInput,
+    templateKeys: string[],
+  ): TagihanDocumentComponent[] {
+    const submitted = body.componentUuids ?? [];
+    if (
+      submitted.length !== components.length ||
+      components.some((c, i) => c.uuid !== submitted[i])
+    ) {
+      throw new BadRequestException(
+        'Susunan biaya tagihan sudah berubah. Buka ulang form Tanda Terima.',
+      );
+    }
+    if (components.length === 0) return [];
+
+    if (!templateKeys.some((k) => k.toLowerCase() === 'buruh.penyaluran')) {
+      throw new BadRequestException(
+        'Template Tanda Terima harus memiliki kolom {penyaluran} pada tabel buruh agar biaya dapat dipecah per kolom.',
+      );
+    }
+    for (const r of body.recipients) {
+      const shares = r.componentAmounts ?? [];
+      if (
+        shares.length !== components.length ||
+        shares.reduce((a, b) => a + b, 0) !== r.amount
+      ) {
+        throw new BadRequestException('Rincian upah per bagian tidak sesuai jumlah yang diterima buruh.');
+      }
+    }
+    components.forEach((c, i) => {
+      const difference = allocationDifference(
+        c.amount,
+        body.recipients.map((r) => ({ amount: r.componentAmounts![i] })),
+      );
+      if (difference !== 0) {
+        throw new BadRequestException(
+          `Pembagian ${c.name} harus sama dengan subtotalnya (selisih Rp ${formatNumberId(difference)}).`,
+        );
+      }
+    });
+
+    const quantities = body.componentKuantum;
+    if (quantities && quantities.length !== components.length) {
+      throw new BadRequestException('Kuantum per bagian tidak lengkap.');
+    }
+    return components.map((c, i) => {
+      if (!quantities || quantities[i].trim() === c.kuantum) return c;
+      const edited = this.reformatQuantity(quantities[i], c.amount);
+      return { ...c, kuantum: edited.quantity, upahPerKg: edited.rate };
+    });
   }
 
   private findMatchingTemplates(
@@ -727,6 +1099,24 @@ export class TagihanDocumentService {
         { name: 'asc' },
       ],
     });
+  }
+
+  /** The chosen template, or the most specific active one */
+  private async resolveTemplate(
+    tagihan: TagihanForDocuments,
+    purpose: TagihanDocumentPurpose,
+    templateUuid?: string,
+  ) {
+    if (templateUuid) {
+      return this.findAllowedTemplate(tagihan.warehouseId, tagihan.type, purpose, templateUuid);
+    }
+    const [first] = await this.findMatchingTemplates(tagihan.warehouseId, tagihan.type, purpose);
+    if (!first) {
+      throw new BadRequestException(
+        `Belum ada template ${TAGIHAN_PURPOSE_LABELS[purpose]} aktif untuk gudang dan tipe tagihan ini.`,
+      );
+    }
+    return first;
   }
 
   private async findAllowedTemplate(

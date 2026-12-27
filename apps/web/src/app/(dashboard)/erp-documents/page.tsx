@@ -9,8 +9,6 @@ import { toast } from "sonner";
 import {
   Search,
   RefreshCw,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   ChevronRight as ChevronRightIcon,
   FileText,
@@ -24,6 +22,7 @@ import {
   Calendar,
 } from "lucide-react";
 import Link from "next/link";
+import TablePagination from "@/components/TablePagination";
 
 export default function ErpDocumentsPage() {
   const router = useRouter();
@@ -179,7 +178,7 @@ export default function ErpDocumentsPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <FileText className="h-8 w-8 text-blue-600 mr-3" />
-            Dokumen ERP
+            ERP Documents
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Snapshot dokumen dari Odoo untuk gudang:{" "}
@@ -426,7 +425,7 @@ export default function ErpDocumentsPage() {
                     <div className="flex flex-col items-center justify-center space-y-3">
                       <FolderOpen className="h-12 w-12 text-slate-300 dark:text-slate-700" />
                       <span>
-                        Tidak ada data dokumen ERP ditemukan. Silakan lakukan sinkronisasi data melalui halaman Pengaturan Odoo.
+                        Tidak ada data dokumen ERP ditemukan. Silakan lakukan sinkronisasi data melalui halaman Odoo Integration.
                       </span>
                     </div>
                   </td>
@@ -454,25 +453,7 @@ export default function ErpDocumentsPage() {
               {documentsData.meta.total} dokumen ERP
             </span>
 
-            <div className="flex items-center space-x-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => handlePageChange(Math.max(1, page - 1))}
-                className="p-1.5 border border-slate-205 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4 text-slate-605" />
-              </button>
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-350">
-                {page} / {documentsData.meta.totalPages || 1}
-              </span>
-              <button
-                disabled={page >= documentsData.meta.totalPages}
-                onClick={() => handlePageChange(page + 1)}
-                className="p-1.5 border border-slate-205 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4 text-slate-605" />
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={documentsData.meta.totalPages} onPageChange={handlePageChange} />
           </div>
         )}
       </div>

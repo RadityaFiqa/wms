@@ -19,6 +19,7 @@ import {
 import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
 import PdfViewer from "@/components/PdfViewer";
+import TablePagination from "@/components/TablePagination";
 
 export default function DocumentHistoryPage() {
   const { hasPermission } = useAuthStore();
@@ -140,7 +141,7 @@ export default function DocumentHistoryPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight flex items-center">
             <History className="h-8 w-8 text-blue-600 mr-3" />
-            Riwayat Dokumen
+            Document History
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm">
             Daftar seluruh dokumen yang berhasil di-generate secara dinamis dari template Word.
@@ -378,26 +379,11 @@ export default function DocumentHistoryPage() {
 
         {/* Pagination */}
         {pagination.totalPages > 1 && (
-          <div className="px-6 py-4 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 text-xs">
+          <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 text-xs">
             <span className="text-slate-500">
               Menampilkan Halaman {pagination.page} dari {pagination.totalPages}
             </span>
-            <div className="flex space-x-1.5">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
-              >
-                Sebelumnya
-              </button>
-              <button
-                disabled={page === pagination.totalPages}
-                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-                className="px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
-              >
-                Selanjutnya
-              </button>
-            </div>
+            <TablePagination page={page} totalPages={pagination.totalPages} onPageChange={setPage} />
           </div>
         )}
       </div>

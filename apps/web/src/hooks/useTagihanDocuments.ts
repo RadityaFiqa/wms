@@ -4,11 +4,16 @@ import { api } from "@/lib/axios";
 import { API_ROUTES } from "@/lib/api-routes";
 import type {
   GenerateSuratPermohonanInput,
+  GenerateBeritaAcaraInput,
+  GenerateFormKualitasInput,
   GenerateTandaTerimaInput,
+  MergeTagihanDocumentsInput,
   TagihanDocumentPrefill,
   TagihanDocumentPurpose,
   TagihanDocumentTemplateOption,
   TagihanGeneratedDocumentItem,
+  TagihanKtpState,
+  TagihanMergeState,
 } from "@bulog-wms/schema";
 
 const routes = API_ROUTES.finance.tagihan.documents;
@@ -37,10 +42,11 @@ export function useTagihanDocumentPrefill(
   if (templateUuid) params.set("templateUuid", templateUuid);
   const key = uuid && enabled ? `${routes.prefill(uuid)}?${params.toString()}` : null;
   // Prefill reflects the Tagihan at open time; don't refetch on focus mid-edit
-  const { data, error, isLoading } = useSWR<TagihanDocumentPrefill>(key, fetcher, {
+  const { data, error, isLoading, isValidating } = useSWR<TagihanDocumentPrefill>(key, fetcher, {
     revalidateOnFocus: false,
+    revalidateOnReconnect: false,
   });
-  return { prefill: data, isLoading, error };
+  return { prefill: data, isLoading, isRefreshing: isValidating, error };
 }
 
 /**
@@ -78,6 +84,49 @@ export async function generateTandaTerima(uuid: string, payload: GenerateTandaTe
   const res = await api.post(routes.generateTandaTerima(uuid), payload);
   refreshHistory(uuid);
   return res.data as { uuid: string; status: string };
+}
+
+export async function generateBeritaAcara(uuid: string, payload: GenerateBeritaAcaraInput) {
+  const res = await api.post(routes.generateBeritaAcara(uuid), payload);
+  refreshHistory(uuid);
+  return res.data as { uuid: string; status: string };
+}
+
+export async function generateFormKualitas(uuid: string, payload: GenerateFormKualitasInput) {
+  const res = await api.post(routes.generateFormKualitas(uuid), payload);
+  refreshHistory(uuid);
+  return res.data as { started: number; failed: Array<{ documentNumber: string; message: string }> };
+}
+
+/** ID cards of the workers; `receiptUuid` is the newest finished Tanda Terima they follow */
+export function useTagihanKtp(uuid: string, receiptUuid: string | undefined) {
+  const { data, error, isLoading, mutate: refresh } = useSWR<TagihanKtpState>(routes.ktp(uuid), fetcher);
+  useEffect(() => {
+    if (receiptUuid) refresh();
+  }, [receiptUuid, refresh]);
+  return { ktp: data, isLoading, error };
+}
+
+export async function generateTagihanKtp(uuid: string) {
+  await api.post(routes.ktp(uuid));
+  // The result is a Supporting File
+  await Promise.all([mutate(routes.ktp(uuid)), mutate(API_ROUTES.finance.tagihan.detail(uuid))]);
+}
+
+/** Documents that can be merged; loaded when the dialog opens and kept still while ordering */
+export function useTagihanMerge(uuid: string) {
+  const { data, error, isValidating } = useSWR<TagihanMergeState>(routes.merge(uuid), fetcher, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+  });
+  return { state: data, isRefreshing: isValidating, error };
+}
+
+export async function mergeTagihanDocuments(uuid: string, payload: MergeTagihanDocumentsInput) {
+  const res = await api.post(routes.merge(uuid), payload);
+  // The result is a Supporting File
+  mutate(API_ROUTES.finance.tagihan.detail(uuid));
+  return res.data as { uuid: string; fileName: string; pageCount: number; downloadUrl: string };
 }
 
 export async function getTagihanDocumentUrl(

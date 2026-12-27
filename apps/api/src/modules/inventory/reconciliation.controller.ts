@@ -42,6 +42,24 @@ export class ReconciliationController {
     });
   }
 
+  @Get('by-client')
+  @CheckPolicies((ability) => ability.can('read', 'Reconciliation'))
+  async getByClient(
+    @Query('productId') productId?: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    const warehouseId = this.warehouseContext.getWarehouseId();
+    if (!warehouseId) {
+      throw new BadRequestException(
+        'Warehouse context (header x-warehouse-id) diperlukan.',
+      );
+    }
+    return this.service.getClientReconciliation(warehouseId, {
+      productId,
+      locationId,
+    });
+  }
+
   @Get(':uuid')
   @CheckPolicies((ability) => ability.can('read', 'Reconciliation'))
   async getDetail(@Param('uuid') uuid: string) {
