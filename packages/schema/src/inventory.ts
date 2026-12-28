@@ -73,6 +73,12 @@ export function getGudangName(locationName?: string | null): string {
   return (locationName || "").split("/")[0].trim() || "-";
 }
 
+/** Tumpukan of a location: the part after the first "/", e.g. "GBB 01/A01.1.1" -> "A01.1.1" */
+export function getTumpukanName(locationName?: string | null): string {
+  const name = (locationName || "").trim();
+  return name.slice(name.indexOf("/") + 1).trim() || "-";
+}
+
 /** "[2029-04-09] LT9684670/04/2026/13040" -> { expDate: "2029-04-09", lot: "LT9684670/04/2026/13040" } */
 export function splitLotName(lotName?: string | null): { expDate: string | null; lot: string } {
   const value = (lotName || "").trim();

@@ -45,7 +45,7 @@ function isStackCountable(stack: {
   );
 }
 
-function parseCalculationRows(
+export function parseCalculationRows(
   value: Prisma.JsonValue | null,
 ): StockOpnameCalculationRow[] | null {
   if (!Array.isArray(value)) return null;

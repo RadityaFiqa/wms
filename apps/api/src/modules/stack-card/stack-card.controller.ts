@@ -29,8 +29,12 @@ import {
   UpdateStackCardSchema,
   UpdateStackCardInput,
   StackCardQuerySchema,
+  GenerateStackCardQrSchema,
 } from '@bulog-wms/schema';
-import type { StackCardQueryInput } from '@bulog-wms/schema';
+import type {
+  StackCardQueryInput,
+  GenerateStackCardQrInput,
+} from '@bulog-wms/schema';
 
 @Controller('stack-cards')
 @UseGuards(JwtAuthGuard, WarehouseGuard, PoliciesGuard)
@@ -192,6 +196,33 @@ export class StackCardController {
       onlyPublished === 'true',
       dataSource,
     );
+  }
+
+  @Get('qr-locations')
+  @CheckPolicies((ability) => ability.can('read', 'Inventory'))
+  async getQrLocations() {
+    const warehouseId = this.warehouseContext.getWarehouseId();
+    if (!warehouseId) {
+      throw new BadRequestException(
+        'Warehouse context (header x-warehouse-id) diperlukan.',
+      );
+    }
+    return this.service.getQrLocations(warehouseId);
+  }
+
+  @Post('qr-codes')
+  @CheckPolicies((ability) => ability.can('read', 'Inventory'))
+  async generateQrCodes(
+    @Body(new ZodValidationPipe(GenerateStackCardQrSchema))
+    body: GenerateStackCardQrInput,
+  ) {
+    const warehouseId = this.warehouseContext.getWarehouseId();
+    if (!warehouseId) {
+      throw new BadRequestException(
+        'Warehouse context (header x-warehouse-id) diperlukan.',
+      );
+    }
+    return this.service.generateQrCodes(warehouseId, body.locationUuids);
   }
 
   @Get(':uuid')

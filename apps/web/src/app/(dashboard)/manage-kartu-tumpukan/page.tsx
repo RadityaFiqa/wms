@@ -42,8 +42,10 @@ import {
   RefreshCw,
   AlertCircle,
   Info,
+  QrCode,
 } from "lucide-react";
 import TablePagination from "@/components/TablePagination";
+import StackCardQrTab from "@/components/stack-card/StackCardQrTab";
 
 export default function StackCardManagePage() {
   const { user, activeWarehouse, hasPermission } = useAuthStore();
@@ -60,7 +62,17 @@ export default function StackCardManagePage() {
   const [isExporting, setIsExporting] = useState(false);
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<"data" | "history">("data");
+  const [activeTab, setActiveTab] = useState<"data" | "history" | "qr">("data");
+
+  // "Cetak QR Code" on the detail page opens the QR tab with ?qr={location uuid}
+  const [qrLocationUuid, setQrLocationUuid] = useState<string>();
+  useEffect(() => {
+    const uuid = new URLSearchParams(window.location.search).get("qr");
+    if (uuid) {
+      setQrLocationUuid(uuid);
+      setActiveTab("qr");
+    }
+  }, []);
 
   // Data Source Selector state
   const [dataSource, setDataSource] = useState<"REAL_STOCK" | "CSV">(
@@ -693,10 +705,26 @@ export default function StackCardManagePage() {
             Riwayat Upload
           </div>
         </button>
+
+        <button
+          onClick={() => setActiveTab("qr")}
+          className={`pb-3.5 font-bold text-sm border-b-2 transition cursor-pointer ${
+            activeTab === "qr"
+              ? "border-blue-600 text-blue-600"
+              : "border-transparent text-slate-400 dark:text-slate-500 hover:text-slate-650"
+          }`}
+        >
+          <div className="flex items-center">
+            <QrCode className="h-4 w-4 mr-2" />
+            QR Code
+          </div>
+        </button>
       </div>
 
       {/* Conditional rendering based on tab */}
-      {activeTab === "data" ? (
+      {activeTab === "qr" ? (
+        <StackCardQrTab key={`${dataSource}-${qrLocationUuid ?? ""}`} initialLocationUuid={qrLocationUuid} />
+      ) : activeTab === "data" ? (
         <>
           {/* Filters and publishing actions */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">

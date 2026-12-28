@@ -157,15 +157,17 @@ export const API_ROUTES = {
     locations: "/stack-cards/locations",
     updateSource: "/stack-cards/sources",
     exportXlsx: "/stack-cards/export/xlsx",
+    qrLocations: "/stack-cards/qr-locations",
+    qrCodes: "/stack-cards/qr-codes",
     detail: (uuid: string) => `/stack-cards/${uuid}`,
     update: (uuid: string) => `/stack-cards/${uuid}`,
     delete: (uuid: string) => `/stack-cards/${uuid}`,
     // Public unauthenticated routes
     publicList: "/public-stack-cards",
+    publicInfo: "/public-stack-cards/info",
     publicSnapshotDates: "/public-stack-cards/snapshot-dates",
     publicLocations: "/public-stack-cards/locations",
     publicStockOpname: "/public-stack-cards/stock-opname",
-    publicWarehouses: "/public-stack-cards/warehouses",
     publicExportXlsx: "/public-stack-cards/export/xlsx",
   },
   spkPerawatan: {

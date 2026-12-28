@@ -421,6 +421,46 @@ export const StackCardQuerySchema = z.object({
 });
 export type StackCardQueryInput = z.infer<typeof StackCardQuerySchema>;
 
+/** Tumpukan (location uuids) to generate Kartu Tumpukan QR codes for */
+export const GenerateStackCardQrSchema = z.object({
+  locationUuids: z
+    .array(z.string().uuid("UUID tumpukan tidak valid."))
+    .min(1, "Pilih minimal satu tumpukan.")
+    .max(500, "Maksimal 500 tumpukan sekali generate."),
+});
+export type GenerateStackCardQrInput = z.infer<typeof GenerateStackCardQrSchema>;
+
+/** Tumpukan row offered for QR generation */
+export interface StackCardQrLocation {
+  /** Null when a CSV location name does not exist in Inventory, so no QR can point to it */
+  uuid: string | null;
+  locationName: string;
+  mainProductName: string;
+  mainSku: string;
+  skuCount: number;
+  recordCount: number;
+  totalQuantum: number;
+}
+
+export interface StackCardQrCode {
+  locationUuid: string;
+  url: string;
+  qrDataUrl: string;
+}
+
+/** A tumpukan on the public page, reached by scanning its QR */
+export interface PublicStackCardLocation {
+  uuid: string;
+  locationName: string;
+}
+
+export interface PublicStackCardInfo extends PublicStackCardLocation {
+  warehouse: { uuid: string; name: string };
+  dataSource: "REAL_STOCK" | "CSV";
+  /** Last successful Odoo inventory sync of the warehouse */
+  lastSyncAt: string | Date | null;
+}
+
 export const UpdateKartuTumpukanSourceSchema = z.object({
   source: z.enum(["REAL_STOCK", "CSV"]),
 });

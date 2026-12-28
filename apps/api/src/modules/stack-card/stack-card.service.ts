@@ -2,7 +2,9 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  InternalServerErrorException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@/core/prisma/prisma.service';
 import {
   ImportStackCardInput,
@@ -10,8 +12,17 @@ import {
   StackCardQueryInput,
   KARTU_TUMPUKAN_KANWIL,
   KARTU_TUMPUKAN_SIGN_CITY,
+  roundQuantity,
 } from '@bulog-wms/schema';
+import type {
+  PublicStackCardInfo,
+  PublicStackCardLocation,
+  StackCardQrCode,
+  StackCardQrLocation,
+} from '@bulog-wms/schema';
+import { parseCalculationRows } from '@/modules/inventory/stock-opname.service';
 import * as ExcelJS from 'exceljs';
+import * as QRCode from 'qrcode';
 import {
   findLatestTreatmentDates,
   laterDate,
@@ -20,7 +31,10 @@ import {
 
 @Injectable()
 export class StackCardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService,
+  ) {}
 
   async importStackCards(
     warehouseId: number,
@@ -683,6 +697,220 @@ export class StackCardService {
     return locations.map((l) => l.locationName);
   }
 
+  /** Tumpukan behind a scanned QR code, with the warehouse every public read is scoped to */
+  async findPublicLocation(locationUuid?: string) {
+    if (!locationUuid) {
+      throw new BadRequestException('Parameter locationUuid wajib diisi.');
+    }
+    const location = await this.prisma.location.findFirst({
+      where: { uuid: locationUuid, warehouse: { isActive: true } },
+      select: {
+        id: true,
+        uuid: true,
+        displayName: true,
+        warehouseId: true,
+        warehouse: {
+          select: { uuid: true, name: true, kartuTumpukanSource: true },
+        },
+      },
+    });
+    if (!location) {
+      throw new NotFoundException('Tumpukan tidak ditemukan.');
+    }
+    return location;
+  }
+
+  async getPublicInfo(locationUuid?: string): Promise<PublicStackCardInfo> {
+    const location = await this.findPublicLocation(locationUuid);
+    return {
+      uuid: location.uuid,
+      locationName: location.displayName,
+      warehouse: {
+        uuid: location.warehouse.uuid,
+        name: location.warehouse.name,
+      },
+      dataSource: location.warehouse.kartuTumpukanSource,
+      lastSyncAt: await this.getLastInventorySyncAt(location.warehouseId),
+    };
+  }
+
+  /**
+   * Last successful Odoo inventory sync. A failed attempt overwrites
+   * lastSyncInventoryAt, so then the newest successful sync log is used.
+   */
+  private async getLastInventorySyncAt(
+    warehouseId: number,
+  ): Promise<Date | null> {
+    const account = await this.prisma.odooAccount.findFirst({
+      where: { warehouseId, isNonCommodity: false },
+      select: { lastSyncInventoryAt: true, lastSyncInventoryStatus: true },
+    });
+    if (account?.lastSyncInventoryStatus === 'SUCCESS') {
+      return account.lastSyncInventoryAt;
+    }
+    const log = await this.prisma.odooSyncLog.findFirst({
+      where: { warehouseId, status: 'SUCCESS', finishedAt: { not: null } },
+      orderBy: { finishedAt: 'desc' },
+      select: { finishedAt: true },
+    });
+    return log?.finishedAt ?? null;
+  }
+
+  /** Published tumpukan of a warehouse that can be opened by uuid */
+  async getPublicLocations(
+    warehouseId: number,
+  ): Promise<PublicStackCardLocation[]> {
+    const names = await this.getLocations(warehouseId, true);
+    const locations = await this.prisma.location.findMany({
+      where: { warehouseId, displayName: { in: names } },
+      select: { uuid: true, displayName: true },
+      orderBy: { displayName: 'asc' },
+    });
+    return locations.map((l) => ({
+      uuid: l.uuid,
+      locationName: l.displayName,
+    }));
+  }
+
+  /** Tumpukan to pick for QR generation; the main product is the largest by kuantum */
+  async getQrLocations(warehouseId: number): Promise<StackCardQrLocation[]> {
+    const warehouse = await this.prisma.warehouse.findUnique({
+      where: { id: warehouseId },
+      select: { kartuTumpukanSource: true },
+    });
+
+    let rows: {
+      uuid: string | null;
+      locationName: string;
+      productName: string;
+      sku: string;
+      quantum: number;
+    }[];
+
+    if (warehouse?.kartuTumpukanSource === 'REAL_STOCK') {
+      const quants = await this.prisma.quant.findMany({
+        where: { quantity: { gt: 0 }, location: { warehouseId } },
+        select: {
+          secondaryUnitQty: true,
+          inventory: { select: { name: true, sku: true } },
+          location: { select: { uuid: true, displayName: true } },
+        },
+      });
+      rows = quants.map((q) => ({
+        uuid: q.location.uuid,
+        locationName: q.location.displayName,
+        productName: q.inventory.name,
+        sku: q.inventory.sku,
+        quantum: q.secondaryUnitQty || 0,
+      }));
+    } else {
+      // The public page opens on the newest published snapshot
+      const latest = await this.prisma.stackCard.findFirst({
+        where: { warehouseId, isPublished: true },
+        orderBy: { snapshotDate: 'desc' },
+        select: { snapshotDate: true },
+      });
+      if (!latest) return [];
+      const cards = await this.prisma.stackCard.findMany({
+        where: {
+          warehouseId,
+          isPublished: true,
+          snapshotDate: latest.snapshotDate,
+        },
+        select: {
+          locationName: true,
+          productName: true,
+          sku: true,
+          quantum: true,
+        },
+      });
+      const locations = await this.prisma.location.findMany({
+        where: {
+          warehouseId,
+          displayName: { in: cards.map((c) => c.locationName) },
+        },
+        select: { uuid: true, displayName: true },
+      });
+      const uuidByName = new Map(locations.map((l) => [l.displayName, l.uuid]));
+      rows = cards.map((c) => ({
+        ...c,
+        uuid: uuidByName.get(c.locationName) ?? null,
+      }));
+    }
+
+    const groups = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const key = row.uuid ?? row.locationName;
+      const group = groups.get(key);
+      if (group) group.push(row);
+      else groups.set(key, [row]);
+    }
+
+    return Array.from(groups.values())
+      .map((group) => {
+        const quantumBySku = new Map<string, number>();
+        for (const r of group) {
+          quantumBySku.set(r.sku, (quantumBySku.get(r.sku) ?? 0) + r.quantum);
+        }
+        const [mainSku] = Array.from(quantumBySku).reduce((max, entry) =>
+          entry[1] > max[1] ? entry : max,
+        );
+        return {
+          uuid: group[0].uuid,
+          locationName: group[0].locationName,
+          mainProductName: group.find((r) => r.sku === mainSku)!.productName,
+          mainSku,
+          skuCount: quantumBySku.size,
+          recordCount: group.length,
+          totalQuantum: group.reduce((sum, r) => sum + r.quantum, 0),
+        };
+      })
+      .sort((a, b) =>
+        a.locationName.localeCompare(b.locationName, 'id', { numeric: true }),
+      );
+  }
+
+  /** QR codes that open the public Kartu Tumpukan page of each tumpukan */
+  async generateQrCodes(
+    warehouseId: number,
+    locationUuids: string[],
+  ): Promise<StackCardQrCode[]> {
+    const appDomain = this.configService.get<string>('FRONTEND_URL');
+    if (!appDomain) {
+      // A printed label with a broken link cannot be fixed afterwards
+      throw new InternalServerErrorException(
+        'FRONTEND_URL belum dikonfigurasi.',
+      );
+    }
+
+    const uuids = Array.from(new Set(locationUuids));
+    const found = await this.prisma.location.count({
+      where: { warehouseId, uuid: { in: uuids } },
+    });
+    if (found !== uuids.length) {
+      throw new NotFoundException(
+        'Sebagian tumpukan tidak ditemukan di gudang ini.',
+      );
+    }
+
+    return Promise.all(
+      uuids.map(async (locationUuid) => {
+        const url = `${appDomain.replace(/\/+$/, '')}/kartu-tumpukan?id=${locationUuid}`;
+        // SVG prints sharp and is ~30x faster than PNG when generating hundreds
+        const svg = await QRCode.toString(url, {
+          type: 'svg',
+          errorCorrectionLevel: 'M',
+          margin: 2,
+        });
+        return {
+          locationUuid,
+          url,
+          qrDataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+        };
+      }),
+    );
+  }
+
   /**
    * Spreadsheet of the kartu tumpukan with the same filters as the list (all pages),
    * laid out like the official printed Kartu Tumpukan sheet, treatment dates
@@ -891,19 +1119,19 @@ export class StackCardService {
   }
 
   /**
-   * Calculator rows and note of a tumpukan from the most recent completed
-   * Stock Opname that has a non-empty calculation for it, or null if none.
+   * Latest non-empty Stock Opname calculation of a tumpukan, drafts included, or
+   * null if it was never counted. A count prefilled from the previous opname and
+   * not confirmed yet is only a copy, so the opname it came from is used.
    */
-  async getLatestOpnameCalculation(warehouseId: number, locationName: string) {
+  async getLatestOpnameCalculation(warehouseId: number, locationId: number) {
     const stacks = await this.prisma.stockOpnameStack.findMany({
-      where: {
-        locationName,
-        item: { stockOpname: { warehouseId, status: 'COMPLETED' } },
-      },
+      where: { locationId, item: { stockOpname: { warehouseId } } },
       select: {
         actualQty: true,
         calculationRows: true,
         note: true,
+        requiresConfirmation: true,
+        confirmedAt: true,
         item: {
           select: {
             productUom: true,
@@ -912,57 +1140,67 @@ export class StackCardService {
                 id: true,
                 uuid: true,
                 opnameNumber: true,
+                status: true,
                 completionDate: true,
+                updatedAt: true,
               },
             },
           },
         },
       },
-      orderBy: [
-        { item: { stockOpname: { completionDate: 'desc' } } },
-        { id: 'asc' },
-      ],
+      orderBy: { id: 'asc' },
     });
 
-    const parseRows = (value: unknown) =>
-      Array.isArray(value)
-        ? value.flatMap((r) =>
-            r &&
-            typeof r === 'object' &&
-            typeof (r as any).expression === 'string' &&
-            (r as any).expression.trim() !== ''
-              ? [
-                  {
-                    expression: (r as any).expression as string,
-                    result: Number((r as any).result) || 0,
-                  },
-                ]
-              : [],
-          )
-        : [];
+    const rowsOf = (st: (typeof stacks)[number]) => {
+      const rows = (parseCalculationRows(st.calculationRows) ?? []).filter(
+        (r) => r.expression.trim() !== '' && Number.isFinite(r.result),
+      );
+      // Counts saved without calculator rows are a single row, like on the opname page
+      return rows.length === 0 && st.actualQty
+        ? [{ expression: String(st.actualQty), result: st.actualQty }]
+        : rows;
+    };
 
-    // Stacks are ordered newest opname first; use the first one with rows
-    const latest = stacks.find((st) => parseRows(st.calculationRows).length);
+    const byOpname = new Map<number, typeof stacks>();
+    for (const st of stacks) {
+      const { id, status } = st.item.stockOpname;
+      if (
+        status === 'DRAFT' &&
+        st.requiresConfirmation &&
+        st.confirmedAt === null
+      ) {
+        continue;
+      }
+      const group = byOpname.get(id);
+      if (group) group.push(st);
+      else byOpname.set(id, [st]);
+    }
+
+    const countedAt = (group: typeof stacks) => {
+      const opname = group[0].item.stockOpname;
+      return opname.completionDate ?? opname.updatedAt;
+    };
+    const latest = Array.from(byOpname.values())
+      .filter((group) => group.some((st) => rowsOf(st).length > 0))
+      .sort((a, b) => countedAt(b).getTime() - countedAt(a).getTime())[0];
     if (!latest) return null;
 
-    const opname = latest.item.stockOpname;
-    const sameOpname = stacks.filter(
-      (st) => st.item.stockOpname.id === opname.id,
-    );
-    const counted = sameOpname.filter((st) => st.actualQty !== null);
+    const opname = latest[0].item.stockOpname;
+    const calculations = latest.flatMap(rowsOf);
     const notes = Array.from(
       new Set(
-        sameOpname.map((st) => st.note?.trim()).filter((n): n is string => !!n),
+        latest.map((st) => st.note?.trim()).filter((n): n is string => !!n),
       ),
     );
 
     return {
       opnameUuid: opname.uuid,
       opnameNumber: opname.opnameNumber,
-      completionDate: opname.completionDate,
-      uom: latest.item.productUom,
-      calculations: sameOpname.flatMap((st) => parseRows(st.calculationRows)),
-      total: counted.reduce((sum, st) => sum + (st.actualQty ?? 0), 0),
+      status: opname.status,
+      countedAt: countedAt(latest),
+      uom: latest.find((st) => rowsOf(st).length > 0)!.item.productUom,
+      calculations,
+      total: roundQuantity(calculations.reduce((sum, r) => sum + r.result, 0)),
       note: notes.length ? notes.join('; ') : null,
     };
   }

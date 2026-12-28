@@ -2,7 +2,15 @@ import { useCallback } from "react";
 import useSWR, { mutate } from "swr";
 import { api } from "@/lib/axios";
 import { API_ROUTES } from "@/lib/api-routes";
-import { ImportStackCardInput, UpdateStackCardInput } from "@bulog-wms/schema";
+import type {
+  GenerateStackCardQrInput,
+  ImportStackCardInput,
+  PublicStackCardInfo,
+  PublicStackCardLocation,
+  StackCardQrCode,
+  StackCardQrLocation,
+  UpdateStackCardInput,
+} from "@bulog-wms/schema";
 import { useAuthStore } from "@/store/auth";
 
 export function useStackCards(query?: {
@@ -248,19 +256,46 @@ async function downloadStackCardXlsx(
   window.URL.revokeObjectURL(blobUrl);
 }
 
+/** Tumpukan of the active warehouse that a QR code can be generated for */
+export function useStackCardQrLocations(enabled = true) {
+  const { data, error, isLoading } = useSWR(
+    enabled ? API_ROUTES.stackCards.qrLocations : null,
+    (url: string) => api.get(url).then((res) => res.data),
+  );
+
+  return {
+    qrLocations: (data || []) as StackCardQrLocation[],
+    error,
+    isLoading,
+  };
+}
+
+export function useGenerateStackCardQr() {
+  const generateQrCodes = useCallback(async (input: GenerateStackCardQrInput) => {
+    const res = await api.post(API_ROUTES.stackCards.qrCodes, input);
+    return res.data as StackCardQrCode[];
+  }, []);
+
+  return { generateQrCodes };
+}
+
 /** Excel export of the published kartu tumpukan of a tumpukan (unauthenticated) */
 export function usePublicStackCardExport() {
   const exportPublicStackCardsXlsx = useCallback(
-    async (query: {
-      locationName?: string;
-      snapshotDate?: string;
-      search?: string;
-      printedBy?: string;
-    }) => {
-      const prefix = query.locationName
-        ? `kartu-tumpukan-${query.locationName.replace(/[^\w.-]+/g, "_")}`
-        : "kartu-tumpukan";
-      await downloadStackCardXlsx(API_ROUTES.stackCards.publicExportXlsx, query, prefix);
+    async (
+      query: {
+        locationUuid: string;
+        snapshotDate?: string;
+        search?: string;
+        printedBy?: string;
+      },
+      locationName: string,
+    ) => {
+      await downloadStackCardXlsx(
+        API_ROUTES.stackCards.publicExportXlsx,
+        query,
+        `kartu-tumpukan-${locationName.replace(/[^\w.-]+/g, "_")}`,
+      );
     },
     [],
   );
@@ -268,116 +303,95 @@ export function usePublicStackCardExport() {
   return { exportPublicStackCardsXlsx };
 }
 
-export function usePublicWarehouses() {
-  const { data, error, isLoading } = useSWR(
-    API_ROUTES.stackCards.publicWarehouses,
+/** SWR read of a public endpoint for a scanned tumpukan; idle without a uuid */
+function usePublicStackCardSWR(
+  route: string,
+  locationUuid?: string,
+  query: Record<string, string | number | undefined> = {},
+) {
+  const searchParams = new URLSearchParams({ locationUuid: locationUuid || "" });
+  for (const [key, value] of Object.entries(query)) {
+    if (value) searchParams.append(key, String(value));
+  }
+  return useSWR(
+    locationUuid ? `${route}?${searchParams.toString()}` : null,
     (url: string) => api.get(url).then((res) => res.data),
   );
+}
 
+/** Name, warehouse and last Odoo sync of the scanned tumpukan */
+export function usePublicStackCardInfo(locationUuid?: string) {
+  const { data, error, isLoading } = usePublicStackCardSWR(
+    API_ROUTES.stackCards.publicInfo,
+    locationUuid,
+  );
   return {
-    warehouses: (data || []) as { uuid: string; name: string; code: string }[],
+    info: data as PublicStackCardInfo | undefined,
     error,
     isLoading,
   };
 }
 
 export function usePublicStackCards(
-  warehouseUuid?: string,
+  locationUuid?: string,
   query?: {
     search?: string;
     page?: number;
     limit?: number;
-    locationName?: string;
     snapshotDate?: string;
   },
 ) {
-  const searchParams = new URLSearchParams();
-  if (warehouseUuid) searchParams.append("warehouseUuid", warehouseUuid);
-  if (query?.page) searchParams.append("page", String(query.page));
-  if (query?.limit) searchParams.append("limit", String(query.limit));
-  if (query?.search) searchParams.append("search", query.search);
-  if (query?.locationName) searchParams.append("locationName", query.locationName);
-  if (query?.snapshotDate) searchParams.append("snapshotDate", query.snapshotDate);
-
-  const queryString = searchParams.toString() ? `?${searchParams.toString()}` : "";
-  const hasKey = !!warehouseUuid || !!query?.locationName;
-
-  const { data, error, isLoading } = useSWR(
-    hasKey ? `${API_ROUTES.stackCards.publicList}${queryString}` : null,
-    (url: string) => api.get(url).then((res) => res.data),
+  const { data, error, isLoading } = usePublicStackCardSWR(
+    API_ROUTES.stackCards.publicList,
+    locationUuid,
+    query,
   );
-
-  return {
-    stackCardData: data,
-    error,
-    isLoading,
-  };
+  return { stackCardData: data, error, isLoading };
 }
 
-export function usePublicStackCardDates(warehouseUuid?: string, locationName?: string) {
-  const searchParams = new URLSearchParams();
-  if (warehouseUuid) searchParams.append("warehouseUuid", warehouseUuid);
-  if (locationName) searchParams.append("locationName", locationName);
-
-  const queryString = searchParams.toString() ? `?${searchParams.toString()}` : "";
-  const hasKey = !!warehouseUuid || !!locationName;
-
-  const { data, error, isLoading } = useSWR(
-    hasKey ? `${API_ROUTES.stackCards.publicSnapshotDates}${queryString}` : null,
-    (url: string) => api.get(url).then((res) => res.data),
+export function usePublicStackCardDates(locationUuid?: string) {
+  const { data, error, isLoading } = usePublicStackCardSWR(
+    API_ROUTES.stackCards.publicSnapshotDates,
+    locationUuid,
   );
-
-  return {
-    dates: (data || []) as string[],
-    error,
-    isLoading,
-  };
+  return { dates: (data || []) as string[], error, isLoading };
 }
 
 export interface StackCardOpnameCalculation {
   opnameUuid: string;
   opnameNumber: string;
-  completionDate: string | null;
+  status: "DRAFT" | "COMPLETED";
+  /** Completion date, or the last save of a draft */
+  countedAt: string;
   uom: string | null;
   calculations: { expression: string; result: number }[];
   total: number;
   note: string | null;
 }
 
-/** Calculation and note of a tumpukan from its latest completed Stock Opname. */
-export function usePublicStackCardOpname(locationName?: string) {
-  const { data, error, isLoading } = useSWR(
-    locationName
-      ? `${API_ROUTES.stackCards.publicStockOpname}?locationName=${encodeURIComponent(locationName)}`
-      : null,
-    (url: string) => api.get(url).then((res) => res.data),
+/** Calculation and note of a tumpukan from its latest non-empty Stock Opname count. */
+export function usePublicStackCardOpname(locationUuid?: string) {
+  const { data, error, isLoading } = usePublicStackCardSWR(
+    API_ROUTES.stackCards.publicStockOpname,
+    locationUuid,
   );
-
   return {
-    // The API answers null (empty body) when no completed opname counted the tumpukan
+    // The API answers null (empty body) when no opname counted the tumpukan
     opname: (data || null) as StackCardOpnameCalculation | null,
     error,
     isLoading,
   };
 }
 
-export function usePublicStackCardLocations(warehouseUuid?: string, locationName?: string) {
-  const searchParams = new URLSearchParams();
-  if (warehouseUuid) searchParams.append("warehouseUuid", warehouseUuid);
-  if (locationName) searchParams.append("locationName", locationName);
-
-  const queryString = searchParams.toString() ? `?${searchParams.toString()}` : "";
-  const hasKey = !!warehouseUuid || !!locationName;
-
-  const { data, error, isLoading } = useSWR(
-    hasKey ? `${API_ROUTES.stackCards.publicLocations}${queryString}` : null,
-    (url: string) => api.get(url).then((res) => res.data),
+/** Published tumpukan in the same warehouse as the scanned one */
+export function usePublicStackCardLocations(locationUuid?: string) {
+  const { data, error, isLoading } = usePublicStackCardSWR(
+    API_ROUTES.stackCards.publicLocations,
+    locationUuid,
   );
-
   return {
-    locations: (data || []) as string[],
+    locations: (data || []) as PublicStackCardLocation[],
     error,
     isLoading,
   };
 }
-
