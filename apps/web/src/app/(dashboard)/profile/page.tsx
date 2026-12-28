@@ -7,10 +7,9 @@ import { ChangePasswordSchema } from "@bulog-wms/schema";
 import type { ChangePasswordInput } from "@bulog-wms/schema";
 import { useAuth } from "@/hooks/useAuth";
 import { useDigitalSignature } from "@/hooks/useDigitalSignature";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
-  ShieldAlert,
   KeyRound,
   User2,
   Warehouse,
@@ -218,16 +217,8 @@ function UserSignatureCard() {
 
 function ProfileContent() {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { user, logout, changePassword } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
-  const [isForceReset, setIsForceReset] = useState(false);
-
-  useEffect(() => {
-    setIsForceReset(
-      searchParams.get("force_reset") === "true" || !!user?.isFirstLogin,
-    );
-  }, [searchParams, user]);
 
   const {
     register,
@@ -269,23 +260,6 @@ function ProfileContent() {
           Kelola data profil dan ganti kata sandi WMS Anda.
         </p>
       </div>
-
-      {/* Force Password Reset Alert Banner */}
-      {isForceReset && (
-        <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-xl flex items-start space-x-3 shadow-sm">
-          <ShieldAlert className="h-6 w-6 text-red-600 shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-sm font-bold text-red-800">
-              Wajib Ganti Password
-            </h3>
-            <p className="text-xs text-red-700 mt-1 leading-relaxed">
-              Ini adalah login pertama Anda atau password Anda baru saja direset
-              oleh Administrator. Demi keamanan, Anda **wajib mengganti password
-              bawaan** Anda sebelum diizinkan mengakses fitur WMS lainnya.
-            </p>
-          </div>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left Column: User Profile & Signature Cards */}

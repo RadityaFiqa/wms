@@ -94,6 +94,19 @@ export class OdooRepository {
     });
   }
 
+  /** Commodity sync started by another process or before a restart, ignoring stuck logs (>15 minutes) */
+  async hasRecentRunningSync(warehouseId: number) {
+    const log = await this.prisma.odooSyncLog.findFirst({
+      where: {
+        warehouseId,
+        status: { in: ['PENDING', 'RUNNING'] },
+        createdAt: { gt: new Date(Date.now() - 15 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+    return !!log;
+  }
+
   async findById(id: number) {
     return this.prisma.odooAccount.findUnique({
       where: { id },

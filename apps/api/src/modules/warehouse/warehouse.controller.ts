@@ -28,13 +28,14 @@ import type {
   UpdateWarehouseInput,
 } from '@bulog-wms/schema';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe';
+import { SuperAdminScopeInterceptor } from '@/core/warehouse-context/super-admin-scope.interceptor';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { WarehouseGuard } from '../../core/warehouse-context/warehouse.guard';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
 
 @Controller('warehouses')
 @UseGuards(JwtAuthGuard, WarehouseGuard, PoliciesGuard)
-@UseInterceptors(AuditLogInterceptor)
+@UseInterceptors(AuditLogInterceptor, SuperAdminScopeInterceptor)
 export class WarehouseController {
   constructor(
     private readonly service: WarehouseService,

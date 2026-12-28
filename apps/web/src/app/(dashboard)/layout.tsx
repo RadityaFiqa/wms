@@ -72,9 +72,6 @@ export default function DashboardLayout({
       if (!user || !token) {
         toast.error("Silakan login terlebih dahulu");
         router.push("/login");
-      } else if (user.isFirstLogin && pathname !== "/profile") {
-        toast.warning("Anda harus mengubah password bawaan terlebih dahulu");
-        router.push("/profile?force_reset=true");
       } else if (user.role === "FINANCE") {
         const allowedPaths = [
           "/finance/tagihan",
@@ -145,6 +142,11 @@ export default function DashboardLayout({
   }
 
   const isFinance = user?.role === "FINANCE";
+  // Every warehouse assigned to this user has been deactivated (or none is assigned)
+  const hasNoWarehouse =
+    user.role !== "SUPER_ADMIN" &&
+    !user.accessibleWarehouses?.length &&
+    pathname !== "/profile";
 
   // Sidebar Links dynamically mapped from central config with permission checks
   const menuGroups = configMenuGroups.map((group) => ({
@@ -445,7 +447,22 @@ export default function DashboardLayout({
 
         {/* Dynamic page content */}
         <main className="flex-1 p-6 md:p-8">
-          <div className="max-w-7xl mx-auto">{children}</div>
+          <div className="max-w-7xl mx-auto">
+            {hasNoWarehouse ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center shadow-sm space-y-3">
+                <Warehouse className="h-12 w-12 text-slate-400 mx-auto" />
+                <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100">
+                  Tidak Ada Gudang Aktif
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  Gudang Anda sedang dinonaktifkan atau belum ditugaskan.
+                  Silakan hubungi Administrator.
+                </p>
+              </div>
+            ) : (
+              children
+            )}
+          </div>
         </main>
       </div>
 

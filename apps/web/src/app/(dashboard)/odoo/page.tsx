@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UpdateOdooAccountSchema } from "@bulog-wms/schema";
 import { useOdooAccount } from "@/hooks/useOdooAccount";
-import { useErpSyncStatus } from "@/hooks/useErpDocuments";
+import { OdooSyncProgressBar } from "@/components/odoo/OdooSyncProgressBar";
 import { useAuthStore } from "@/store/auth";
 import { useWarehouse } from "@/hooks/useWarehouse";
 import { toast } from "sonner";
@@ -47,7 +47,6 @@ interface CredentialCardProps {
   onToggleStatus: (uuid: string, action: "activate" | "deactivate") => Promise<any>;
   onSyncData: () => Promise<any>;
   onResetOffset?: () => Promise<any>;
-  isSyncingExternal?: boolean;
 }
 
 function OdooCredentialCard({
@@ -65,13 +64,14 @@ function OdooCredentialCard({
   onToggleStatus,
   onSyncData,
   onResetOffset,
-  isSyncingExternal = false,
 }: CredentialCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  // State updates are async; the ref blocks a second click in the same render
+  const syncLockRef = useRef(false);
   const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
 
@@ -93,13 +93,19 @@ function OdooCredentialCard({
     },
   });
 
+  // Depend on the credential fields only, so sync polling does not reset the form while typing
+  const configUuid = config?.uuid;
+  const configBaseUrl = config?.baseUrl;
+  const configUsername = config?.username;
+  const configIsActive = config?.isActive;
+
   useEffect(() => {
-    if (config && activeWarehouseId) {
+    if (configUuid && activeWarehouseId) {
       setValue("warehouseId", activeWarehouseId);
-      setValue("baseUrl", config.baseUrl || "");
-      setValue("username", config.username || "");
+      setValue("baseUrl", configBaseUrl || "");
+      setValue("username", configUsername || "");
       setValue("password", "");
-      setValue("isActive", config.isActive ?? true);
+      setValue("isActive", configIsActive ?? true);
       setValue("isNonCommodity", isNonCommodity);
     } else if (activeWarehouseId) {
       reset({
@@ -111,7 +117,16 @@ function OdooCredentialCard({
         isNonCommodity,
       });
     }
-  }, [config, activeWarehouseId, isNonCommodity, setValue, reset]);
+  }, [
+    configUuid,
+    configBaseUrl,
+    configUsername,
+    configIsActive,
+    activeWarehouseId,
+    isNonCommodity,
+    setValue,
+    reset,
+  ]);
 
   const handleFormSubmit = async (formData: any) => {
     if (!config && (!formData.password || formData.password.length < 4)) {
@@ -215,8 +230,11 @@ function OdooCredentialCard({
     }
   };
 
+  const isSyncActive = isSyncing || !!config?.syncProgress;
+
   const handleSync = async () => {
-    if (!config) return;
+    if (!config || syncLockRef.current || isSyncActive) return;
+    syncLockRef.current = true;
     setIsSyncing(true);
     const toastId = toast.loading(
       `Memulai sinkronisasi data ${badgeText}...`,
@@ -239,6 +257,7 @@ function OdooCredentialCard({
         { id: toastId },
       );
     } finally {
+      syncLockRef.current = false;
       setIsSyncing(false);
     }
   };
@@ -309,12 +328,6 @@ function OdooCredentialCard({
       </span>
     );
   };
-
-  const isSyncActive =
-    isSyncing ||
-    isSyncingExternal ||
-    config?.lastSyncDocumentsStatus === "SYNCING" ||
-    config?.lastSyncDocumentsStatus === "RUNNING";
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm flex flex-col justify-between overflow-hidden">
@@ -624,7 +637,7 @@ function OdooCredentialCard({
                     <FileCheck className="h-4 w-4 mr-1.5 text-purple-600" />
                     Purchase Order Non Commodity
                   </span>
-                  {config.lastSyncDocumentsStatus === "SYNCING" || config.lastSyncDocumentsStatus === "RUNNING" ? (
+                  {isSyncActive ? (
                     <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/20 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-900/40 flex items-center animate-pulse">
                       <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
                       Syncing
@@ -692,6 +705,13 @@ function OdooCredentialCard({
                   </div>
                 </div>
               </div>
+            )}
+
+            {isSyncActive && (
+              <OdooSyncProgressBar
+                progress={config.syncProgress}
+                isNonCommodity={isNonCommodity}
+              />
             )}
 
             {/* Action Buttons */}
@@ -825,7 +845,9 @@ function OdooCredentialCard({
 
 export default function OdooConfigPage() {
   const { activeWarehouse } = useAuthStore();
-  const { warehouses, isLoading: warehousesLoading } = useWarehouse();
+  const { warehouses, isLoading: warehousesLoading } = useWarehouse({
+    limit: 1000,
+  });
   const currentWarehouse = warehouses?.find(
     (w: any) => w.uuid === activeWarehouse?.uuid,
   );
@@ -845,8 +867,6 @@ export default function OdooConfigPage() {
     resetNonCommodityOffset,
     refresh,
   } = useOdooAccount();
-
-  const { syncStatus, refreshStatus } = useErpSyncStatus();
 
   const handleSaveCredential = async (payload: any, existingUuid?: string) => {
     if (existingUuid) {
@@ -911,13 +931,6 @@ export default function OdooConfigPage() {
     );
   }
 
-  const isCommoditySyncRunning =
-    syncStatus?.status === "RUNNING" || syncStatus?.status === "PENDING";
-
-  const isNonCommoditySyncRunning =
-    nonCommodityConfig?.lastSyncDocumentsStatus === "SYNCING" ||
-    nonCommodityConfig?.lastSyncDocumentsStatus === "RUNNING";
-
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -961,7 +974,6 @@ export default function OdooConfigPage() {
           onRefreshSession={refreshSession}
           onToggleStatus={toggleStatus}
           onSyncData={syncAll}
-          isSyncingExternal={isCommoditySyncRunning}
         />
 
         {/* Card 2: Credential Non Commodity */}
@@ -980,7 +992,6 @@ export default function OdooConfigPage() {
           onToggleStatus={toggleStatus}
           onSyncData={syncNonCommodity}
           onResetOffset={resetNonCommodityOffset}
-          isSyncingExternal={isNonCommoditySyncRunning}
         />
       </div>
     </div>

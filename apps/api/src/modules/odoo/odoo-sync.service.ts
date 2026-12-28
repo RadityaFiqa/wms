@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '@/core/prisma/prisma.service';
 import { OdooClient } from './odoo-client';
 import { OdooSessionManager } from './odoo-session.manager';
+import { OdooSyncProgressService } from './odoo-sync-progress.service';
 import { ErpDocumentReferenceService } from '../erp-document-reference/erp-document-reference.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { readStockPickingWithFallback } from '@/modules/odoo/odoo-picking.specification';
@@ -21,6 +22,7 @@ export class OdooSyncService {
     private readonly prisma: PrismaService,
     private readonly odooClient: OdooClient,
     private readonly odooSessionManager: OdooSessionManager,
+    private readonly syncProgress: OdooSyncProgressService,
     @Inject(forwardRef(() => ErpDocumentReferenceService))
     private readonly erpDocService: ErpDocumentReferenceService,
     @Inject(forwardRef(() => InventoryService))
@@ -48,11 +50,31 @@ export class OdooSyncService {
   async triggerSyncAll(
     warehouseId: number,
     createdBy: string,
-  ): Promise<{ message: string }> {
+  ): Promise<{ message: string; alreadyInProgress?: boolean }> {
     this.logger.log(
       `[UNIFIED-SYNC-TRIGGER] Warehouse ${warehouseId} — triggered by ${createdBy}`,
     );
 
+    // Acquire the lock before any await so simultaneous triggers cannot both start
+    if (!this.syncProgress.tryStart(warehouseId, 'COMMODITY')) {
+      return { message: 'Sync already in progress', alreadyInProgress: true };
+    }
+
+    let started = false;
+    try {
+      const result = await this.startSyncAll(warehouseId, createdBy);
+      started = !result.alreadyInProgress;
+      return result;
+    } finally {
+      // Once started, the background job releases the lock itself
+      if (!started) this.syncProgress.finish(warehouseId, 'COMMODITY');
+    }
+  }
+
+  private async startSyncAll(
+    warehouseId: number,
+    createdBy: string,
+  ): Promise<{ message: string; alreadyInProgress?: boolean }> {
     // Check if there is already a running/pending sync for this warehouse
     const activeSync = await this.prisma.odooSyncLog.findFirst({
       where: {
@@ -77,7 +99,7 @@ export class OdooSyncService {
           },
         });
       } else {
-        return { message: 'Sync already in progress' };
+        return { message: 'Sync already in progress', alreadyInProgress: true };
       }
     }
 
@@ -123,6 +145,9 @@ export class OdooSyncService {
           `[UNIFIED-SYNC-FAILED] Warehouse ${warehouseId}, log ${log.id} — failure: ${err.message}`,
           err.stack,
         );
+      })
+      .finally(() => {
+        this.syncProgress.finish(warehouseId, 'COMMODITY');
       });
 
     return { message: 'Sync started' };
@@ -183,10 +208,10 @@ export class OdooSyncService {
       throw new BadRequestException(errorMsg);
     }
 
-    // 2. Refresh session dynamically to ensure validity
-    await this.odooSessionManager.validateAndRefreshSession(account.id);
-
     try {
+      // 2. Refresh session dynamically to ensure validity
+      await this.odooSessionManager.validateAndRefreshSession(account.id);
+
       // SECTION A: Fetch ERP Documents from Odoo
       const { allFetchedDocRecords, allActiveFetchedDocRecords, docOffset } =
         await this.fetchErpDocuments(
@@ -196,6 +221,7 @@ export class OdooSyncService {
         );
 
       // SECTION B: Fetch Inventory details from Odoo
+      this.syncProgress.update(warehouseId, 'COMMODITY', 'FETCHING_INVENTORY');
       const { fetchedProducts, fetchedLocations, fetchedQuants } =
         await this.fetchInventoryData(warehouseId, account.username);
 
@@ -205,7 +231,19 @@ export class OdooSyncService {
         async (tx) => {
           // 1. Write ERP Documents
           this.logger.log(`[UNIFIED-SYNC-JOB] Writing ERP documents to DB...`);
+          const totalRecords =
+            allFetchedDocRecords.length + allActiveFetchedDocRecords.length;
+          let savedRecords = 0;
+          const reportSaved = () =>
+            this.syncProgress.update(
+              warehouseId,
+              'COMMODITY',
+              'SAVING',
+              savedRecords++,
+              totalRecords,
+            );
           for (const record of allFetchedDocRecords) {
+            reportSaved();
             await this.erpDocService.upsertDocumentRecord(
               tx,
               record,
@@ -213,6 +251,7 @@ export class OdooSyncService {
             );
           }
           for (const record of allActiveFetchedDocRecords) {
+            reportSaved();
             await this.erpDocService.upsertDocumentRecord(
               tx,
               record,
@@ -221,6 +260,7 @@ export class OdooSyncService {
           }
 
           // 2. Write Inventory Data
+          reportSaved();
           this.logger.log(
             `[UNIFIED-SYNC-JOB] Writing inventory quants to DB...`,
           );
@@ -333,6 +373,16 @@ export class OdooSyncService {
       data: { totalDocuments },
     });
 
+    const reportFetched = () =>
+      this.syncProgress.update(
+        warehouseId,
+        'COMMODITY',
+        'FETCHING_DOCUMENTS',
+        docOffset,
+        totalDocuments || null,
+      );
+    reportFetched();
+
     const allFetchedDocRecords: any[] = [];
     while (true) {
       this.logger.log(
@@ -363,6 +413,7 @@ export class OdooSyncService {
 
       allFetchedDocRecords.push(...records);
       docOffset += records.length;
+      reportFetched();
 
       // Update processedDocuments in sync log to track progress in real-time
       await this.prisma.odooSyncLog.update({
@@ -386,7 +437,14 @@ export class OdooSyncService {
       `[UNIFIED-SYNC-JOB] Refreshing ${activeDocuments.length} active documents...`,
     );
     const allActiveFetchedDocRecords: any[] = [];
-    for (const doc of activeDocuments) {
+    for (const [index, doc] of activeDocuments.entries()) {
+      this.syncProgress.update(
+        warehouseId,
+        'COMMODITY',
+        'REFRESHING_DOCUMENTS',
+        index,
+        activeDocuments.length,
+      );
       const res = await readStockPickingWithFallback(
         (specification) =>
           this.safeOdooCall(

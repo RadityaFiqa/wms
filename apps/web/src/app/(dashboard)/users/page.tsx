@@ -25,7 +25,10 @@ import {
 import TablePagination from "@/components/TablePagination";
 
 export default function UserManagementPage() {
-  const { user } = useAuthStore();
+  const { user, activeWarehouse, hasPermission } = useAuthStore();
+  const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const canCreate = hasPermission("create", "User");
+  const canUpdate = hasPermission("update", "User");
   // Query state
   const [search, setSearch] = useState("");
   const [roleId, setRoleId] = useState("");
@@ -40,7 +43,17 @@ export default function UserManagementPage() {
 
   // Modular Hooks
   const { roles } = useRole();
-  const { warehouses } = useWarehouse();
+  const { warehouses } = useWarehouse({ limit: 1000 });
+  // Warehouse admins can only assign users to their active warehouse
+  const assignableWarehouses = isSuperAdmin
+    ? warehouses
+    : warehouses?.filter((wh: any) => wh.uuid === activeWarehouse?.uuid);
+  const resolveWarehouseId = (value?: number | null) =>
+    isSuperAdmin
+      ? value
+        ? Number(value)
+        : null
+      : (assignableWarehouses?.[0]?.id ?? null);
   const {
     usersData,
     isLoading: usersLoading,
@@ -81,10 +94,10 @@ export default function UserManagementPage() {
       await createUser({
         ...data,
         roleId: Number(data.roleId),
-        warehouseId: data.warehouseId ? Number(data.warehouseId) : null,
+        warehouseId: resolveWarehouseId(data.warehouseId),
       });
       toast.success(
-        "User baru berhasil ditambahkan! Password sementara dikirim ke email.",
+        "User baru berhasil ditambahkan! Password dikirim ke email.",
       );
       setIsCreateOpen(false);
       resetCreate();
@@ -99,7 +112,7 @@ export default function UserManagementPage() {
       await updateUser(editingUser.uuid, {
         ...data,
         roleId: Number(data.roleId),
-        warehouseId: data.warehouseId ? Number(data.warehouseId) : null,
+        warehouseId: resolveWarehouseId(data.warehouseId),
       });
       toast.success("Data user berhasil diperbarui.");
       setIsEditOpen(false);
@@ -171,13 +184,15 @@ export default function UserManagementPage() {
             mereka.
           </p>
         </div>
-        <button
-          onClick={() => setIsCreateOpen(true)}
-          className="flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-xl shadow-lg hover:shadow-blue-500/10 active:scale-[0.98] transition"
-        >
-          <UserPlus className="h-5 w-5 mr-2" />
-          Tambah User Baru
-        </button>
+        {canCreate && (
+          <button
+            onClick={() => setIsCreateOpen(true)}
+            className="flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2.5 rounded-xl shadow-lg hover:shadow-blue-500/10 active:scale-[0.98] transition"
+          >
+            <UserPlus className="h-5 w-5 mr-2" />
+            Tambah User Baru
+          </button>
+        )}
       </div>
 
       {/* Filters Card */}
@@ -324,33 +339,35 @@ export default function UserManagementPage() {
                       </span>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end space-x-2">
-                        <button
-                          onClick={() => handleOpenEdit(u)}
-                          title="Edit User"
-                          className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                        >
-                          <Edit2 className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => handleResetPassword(u)}
-                          title="Reset Password"
-                          className="p-2 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition"
-                        >
-                          <RefreshCw className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => toggleUserStatus(u)}
-                          title={u.isActive ? "Deaktivasi" : "Aktivasi"}
-                          className={`p-2 rounded-lg transition ${
-                            u.isActive
-                              ? "text-slate-500 hover:text-red-600 hover:bg-red-50"
-                              : "text-slate-500 hover:text-emerald-600 hover:bg-emerald-50"
-                          }`}
-                        >
-                          <Power className="h-4 w-4" />
-                        </button>
-                      </div>
+                      {canUpdate && (
+                        <div className="flex items-center justify-end space-x-2">
+                          <button
+                            onClick={() => handleOpenEdit(u)}
+                            title="Edit User"
+                            className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => handleResetPassword(u)}
+                            title="Reset Password"
+                            className="p-2 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition"
+                          >
+                            <RefreshCw className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => toggleUserStatus(u)}
+                            title={u.isActive ? "Deaktivasi" : "Aktivasi"}
+                            className={`p-2 rounded-lg transition ${
+                              u.isActive
+                                ? "text-slate-500 hover:text-red-600 hover:bg-red-50"
+                                : "text-slate-500 hover:text-emerald-600 hover:bg-emerald-50"
+                            }`}
+                          >
+                            <Power className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -366,7 +383,11 @@ export default function UserManagementPage() {
               Menampilkan {usersData.data.length} dari {usersData.meta.total}{" "}
               user
             </span>
-            <TablePagination page={page} totalPages={usersData.meta.totalPages} onPageChange={setPage} />
+            <TablePagination
+              page={page}
+              totalPages={usersData.meta.totalPages}
+              onPageChange={setPage}
+            />
           </div>
         )}
       </div>
@@ -463,12 +484,10 @@ export default function UserManagementPage() {
                     })}
                     className="w-full border border-slate-200 bg-white text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
                   >
-                    {user?.role === "SUPER_ADMIN" ? (
+                    {isSuperAdmin && (
                       <option value="">Semua Gudang (Super)</option>
-                    ) : (
-                      <option value="">Pilih Gudang</option>
                     )}
-                    {warehouses?.map((wh: any) => (
+                    {assignableWarehouses?.map((wh: any) => (
                       <option key={wh.id} value={wh.id}>
                         {wh.name}
                       </option>
@@ -592,12 +611,10 @@ export default function UserManagementPage() {
                     })}
                     className="w-full border border-slate-200 bg-white text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
                   >
-                    {user?.role === "SUPER_ADMIN" ? (
+                    {isSuperAdmin && (
                       <option value="null">Semua Gudang (Super)</option>
-                    ) : (
-                      <option value="">Pilih Gudang</option>
                     )}
-                    {warehouses?.map((wh: any) => (
+                    {assignableWarehouses?.map((wh: any) => (
                       <option key={wh.id} value={wh.id}>
                         {wh.name}
                       </option>

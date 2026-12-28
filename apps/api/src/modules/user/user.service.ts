@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { EmailService } from '../email/email.service';
+import { WarehouseContextService } from '@/core/warehouse-context/warehouse-context.service';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 
@@ -14,6 +15,7 @@ export class UserService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    private readonly warehouseContext: WarehouseContextService,
   ) {}
 
   private generateRandomPassword(length = 12): string {
@@ -27,10 +29,31 @@ export class UserService {
     return password;
   }
 
+  private assertWarehouseForRole(roleId: number, warehouseId?: number | null) {
+    if (roleId !== 1 && !warehouseId) {
+      throw new BadRequestException(
+        'Gudang wajib dipilih untuk role selain Super Admin',
+      );
+    }
+  }
+
+  /** Emails are unique across all warehouses, so look beyond the active one */
+  private findAnyByEmail(email: string) {
+    return this.warehouseContext.runUnscoped(() =>
+      this.prisma.user.findUnique({ where: { email } }),
+    );
+  }
+
   private async getWarehouseAdminScope(currentUser: any) {
     const isSuperAdmin = currentUser.role?.name === 'SUPER_ADMIN';
     if (isSuperAdmin) {
       return { isSuperAdmin: true, allowedWarehouseIds: [] };
+    }
+
+    // The active warehouse was already checked against the user's access by WarehouseGuard
+    const activeWarehouseId = this.warehouseContext.getWarehouseId();
+    if (activeWarehouseId) {
+      return { isSuperAdmin: false, allowedWarehouseIds: [activeWarehouseId] };
     }
 
     const accesses = await this.prisma.warehouseAccess.findMany({
@@ -68,9 +91,9 @@ export class UserService {
       }
     }
 
-    const existing = await this.prisma.user.findUnique({
-      where: { email: data.email },
-    });
+    this.assertWarehouseForRole(data.roleId, data.warehouseId);
+
+    const existing = await this.findAnyByEmail(data.email);
     if (existing) {
       throw new BadRequestException('Email sudah terdaftar');
     }
@@ -85,7 +108,7 @@ export class UserService {
         password: hashedPassword,
         roleId: data.roleId,
         warehouseId: data.warehouseId || null,
-        isFirstLogin: true,
+        isFirstLogin: false,
         isActive: true,
       },
       include: {
@@ -171,10 +194,13 @@ export class UserService {
       }
     }
 
+    this.assertWarehouseForRole(
+      data.roleId,
+      data.warehouseId !== undefined ? data.warehouseId : user.warehouseId,
+    );
+
     if (data.email && data.email !== user.email) {
-      const emailConflict = await this.prisma.user.findUnique({
-        where: { email: data.email },
-      });
+      const emailConflict = await this.findAnyByEmail(data.email);
       if (emailConflict) {
         throw new BadRequestException('Email sudah digunakan oleh user lain');
       }
@@ -308,7 +334,7 @@ export class UserService {
       where: { uuid },
       data: {
         password: hashedPassword,
-        isFirstLogin: true,
+        isFirstLogin: false,
       },
     });
 
@@ -349,11 +375,9 @@ export class UserService {
       where.roleId = Number(query.roleId);
     }
 
-    if (query.isActive !== '') {
+    if (query.isActive) {
       where.isActive = String(query.isActive) === 'true';
     }
-
-    console.log(`isActive`, where);
 
     if (query.search) {
       where.OR = [

@@ -17,11 +17,7 @@ export default function LoginPage() {
   // If user is already logged in, redirect them
   useEffect(() => {
     if (user && token) {
-      if (user.isFirstLogin) {
-        router.push("/profile?force_reset=true");
-      } else {
-        router.push("/");
-      }
+      router.push("/");
     }
   }, [user, token, router]);
 
@@ -40,11 +36,7 @@ export default function LoginPage() {
       const userPayload = response.user;
       toast.success(`Selamat datang kembali, ${userPayload.name}!`);
 
-      if (userPayload.isFirstLogin) {
-        router.push("/profile?force_reset=true");
-      } else {
-        router.push("/");
-      }
+      router.push("/");
     } catch (error: any) {
       const errMsg =
         error.response?.data?.message || "Login gagal. Periksa koneksi Anda.";

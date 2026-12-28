@@ -198,9 +198,17 @@ async function main() {
       description:
         'Warehouse Manager overseeing warehouse operations, inventory, and staff list',
       permissionKeys: [
+        'create:User',
         'read:User',
+        'update:User',
         'read:Warehouse',
-        'manage:Inventory',
+        'create:Inventory',
+        'read:Inventory',
+        'update:Inventory',
+        'delete:Inventory',
+        'create:OdooAccount',
+        'read:OdooAccount',
+        'update:OdooAccount',
         'read:AuditLog',
         'read:GateOperation',
         'update:GateOperation',

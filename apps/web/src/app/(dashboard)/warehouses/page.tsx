@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useWarehouse } from "@/hooks/useWarehouse";
-import { useAuthStore } from "@/store/auth";
+import { useAuth } from "@/hooks/useAuth";
 import { useDebounce } from "@/hooks/useDebounce";
 import { toast } from "sonner";
 import {
@@ -24,7 +24,7 @@ import TablePagination from "@/components/TablePagination";
 
 export default function WarehouseManagementPage() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, refreshProfile } = useAuth();
 
   // Route guard: only Super Admin can access this page
   useEffect(() => {
@@ -152,6 +152,7 @@ export default function WarehouseManagementPage() {
       }
       setIsModalOpen(false);
       refresh();
+      refreshProfile().catch(() => undefined);
     } catch (err: any) {
       const msg = err.response?.data?.message || "Gagal menyimpan data gudang.";
       toast.error(msg, { id: toastId });
@@ -184,6 +185,7 @@ export default function WarehouseManagementPage() {
         { id: toastId },
       );
       refresh();
+      refreshProfile().catch(() => undefined);
     } catch (err: any) {
       const msg =
         err.response?.data?.message || "Gagal mengubah status gudang.";

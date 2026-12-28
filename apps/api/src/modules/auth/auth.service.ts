@@ -83,16 +83,18 @@ export class AuthService {
     };
   }
 
+  /** Warehouses the user can switch to; deactivated ones are left out */
   async getAccessibleWarehouses(userId: number, roleName: string) {
     if (roleName === 'SUPER_ADMIN') {
       return this.prisma.warehouse.findMany({
+        where: { isActive: true },
         select: { uuid: true, name: true, kartuTumpukanSource: true },
         orderBy: { name: 'asc' },
       });
     }
 
     const accesses = await this.prisma.warehouseAccess.findMany({
-      where: { userId },
+      where: { userId, warehouse: { isActive: true } },
       include: {
         warehouse: {
           select: { uuid: true, name: true, kartuTumpukanSource: true },

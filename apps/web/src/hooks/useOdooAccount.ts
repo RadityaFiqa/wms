@@ -1,8 +1,22 @@
-import { useCallback, useEffect } from "react";
+import { useCallback } from "react";
 import useSWR, { mutate } from "swr";
 import { api } from "@/lib/axios";
 import { API_ROUTES } from "@/lib/api-routes";
 import { useAuthStore } from "@/store/auth";
+
+export type OdooSyncPhase =
+  | "CONNECTING"
+  | "FETCHING_DOCUMENTS"
+  | "REFRESHING_DOCUMENTS"
+  | "FETCHING_INVENTORY"
+  | "SAVING";
+
+export interface OdooSyncProgress {
+  phase: OdooSyncPhase;
+  processed: number;
+  total: number | null;
+  startedAt: string;
+}
 
 export function useOdooAccount() {
   const { activeWarehouse } = useAuthStore();
@@ -12,26 +26,23 @@ export function useOdooAccount() {
     ? `${API_ROUTES.odoo.list}?warehouseUuid=${activeWarehouse.uuid}`
     : null;
 
-  const { data, error, isLoading } = useSWR(swrKey, (url) =>
-    api.get(url).then((res) => res.data),
+  const { data, error, isLoading } = useSWR(
+    swrKey,
+    (url) => api.get(url).then((res) => res.data),
+    {
+      // Poll while either sync is running
+      refreshInterval: (latest: any) =>
+        latest?.commodity?.syncProgress || latest?.nonCommodity?.syncProgress
+          ? 2000
+          : 0,
+    },
   );
 
   const refresh = useCallback(() => {
-    mutate(
+    return mutate(
       (key) => typeof key === "string" && key.startsWith(API_ROUTES.odoo.list),
     );
   }, []);
-
-  // Auto-poll when Non-Commodity sync is actively running
-  useEffect(() => {
-    const nonCommodityStatus = data?.nonCommodity?.lastSyncDocumentsStatus;
-    if (nonCommodityStatus === "SYNCING" || nonCommodityStatus === "RUNNING") {
-      const interval = setInterval(() => {
-        refresh();
-      }, 2500);
-      return () => clearInterval(interval);
-    }
-  }, [data?.nonCommodity?.lastSyncDocumentsStatus, refresh]);
 
   const createConfig = useCallback(
     async (payload: any) => {
@@ -90,13 +101,13 @@ export function useOdooAccount() {
 
   const syncAll = useCallback(async () => {
     const res = await api.post(API_ROUTES.odoo.sync);
-    refresh();
+    await refresh();
     return res.data;
   }, [refresh]);
 
   const syncNonCommodity = useCallback(async () => {
     const res = await api.post(API_ROUTES.odoo.syncNonCommodity);
-    refresh();
+    await refresh();
     return res.data;
   }, [refresh]);
 
@@ -106,8 +117,10 @@ export function useOdooAccount() {
     return res.data;
   }, [refresh]);
 
-  const commodityConfig = data?.commodity ?? (data?.isNonCommodity === false ? data : null);
-  const nonCommodityConfig = data?.nonCommodity ?? (data?.isNonCommodity === true ? data : null);
+  const commodityConfig =
+    data?.commodity ?? (data?.isNonCommodity === false ? data : null);
+  const nonCommodityConfig =
+    data?.nonCommodity ?? (data?.isNonCommodity === true ? data : null);
 
   return {
     config: data,

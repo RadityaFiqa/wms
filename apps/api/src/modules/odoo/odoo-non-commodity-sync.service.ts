@@ -8,6 +8,7 @@ import { PrismaService } from '@/core/prisma/prisma.service';
 import { OdooClient } from './odoo-client';
 import { OdooSessionManager } from './odoo-session.manager';
 import { OdooRepository } from './odoo.repository';
+import { OdooSyncProgressService } from './odoo-sync-progress.service';
 
 interface PoFieldSpecs {
   poModelFields: Record<string, any>;
@@ -25,6 +26,7 @@ export class OdooNonCommoditySyncService {
     private readonly odooClient: OdooClient,
     private readonly odooSessionManager: OdooSessionManager,
     private readonly odooRepository: OdooRepository,
+    private readonly syncProgress: OdooSyncProgressService,
   ) {}
 
   /**
@@ -98,8 +100,6 @@ export class OdooNonCommoditySyncService {
     return null;
   }
 
-  // In-memory active sync locks by warehouseId to prevent concurrent executions
-  private readonly activeSyncWarehouses = new Set<number>();
   private readonly fieldsCache = new Map<string, Record<string, any>>();
 
   /**
@@ -146,14 +146,29 @@ export class OdooNonCommoditySyncService {
       `[NON-COMMODITY-SYNC-TRIGGER] Warehouse ${warehouseId} — triggered by ${createdBy}`,
     );
 
-    // Check in-memory lock first
-    if (this.activeSyncWarehouses.has(warehouseId)) {
+    // Acquire the lock before any await so simultaneous triggers cannot both start
+    if (!this.syncProgress.tryStart(warehouseId, 'NON_COMMODITY')) {
       this.logger.warn(
         `[NON-COMMODITY-SYNC-TRIGGER] Sync already active in-memory for warehouse ${warehouseId}`,
       );
       return { message: 'Sync already in progress', alreadyInProgress: true };
     }
 
+    let started = false;
+    try {
+      const result = await this.startSync(warehouseId, createdBy);
+      started = !result.alreadyInProgress;
+      return result;
+    } finally {
+      // Once started, the background job releases the lock itself
+      if (!started) this.syncProgress.finish(warehouseId, 'NON_COMMODITY');
+    }
+  }
+
+  private async startSync(
+    warehouseId: number,
+    createdBy: string,
+  ): Promise<{ message: string; alreadyInProgress?: boolean }> {
     const account = await this.odooRepository.findByWarehouseId(
       warehouseId,
       true,
@@ -188,9 +203,6 @@ export class OdooNonCommoditySyncService {
       );
     }
 
-    // Acquire lock immediately
-    this.activeSyncWarehouses.add(warehouseId);
-
     // Mark as SYNCING immediately so any concurrent call sees active state
     await this.prisma.odooAccount.update({
       where: { id: account.id },
@@ -216,7 +228,7 @@ export class OdooNonCommoditySyncService {
         );
       })
       .finally(() => {
-        this.activeSyncWarehouses.delete(warehouseId);
+        this.syncProgress.finish(warehouseId, 'NON_COMMODITY');
       });
 
     return { message: 'Sync started' };
@@ -241,7 +253,7 @@ export class OdooNonCommoditySyncService {
     }
 
     if (
-      this.activeSyncWarehouses.has(warehouseId) ||
+      this.syncProgress.get(warehouseId, 'NON_COMMODITY') ||
       account.lastSyncDocumentsStatus === 'SYNCING' ||
       account.lastSyncDocumentsStatus === 'RUNNING'
     ) {
@@ -394,6 +406,17 @@ export class OdooNonCommoditySyncService {
         ['company_id', 'in', [122]],
       ];
 
+      const total = await this.countPurchaseOrders(account.id, domain);
+      const reportFetched = () =>
+        this.syncProgress.update(
+          warehouseId,
+          'NON_COMMODITY',
+          'FETCHING_DOCUMENTS',
+          offset,
+          total,
+        );
+      reportFetched();
+
       while (true) {
         this.logger.log(
           `[NON-COMMODITY-SYNC-JOB] Fetching purchase.order: offset=${offset}, limit=${limit}`,
@@ -425,6 +448,7 @@ export class OdooNonCommoditySyncService {
         totalSyncedInThisRun += batchSyncedIds.length;
 
         offset += poRecords.length;
+        reportFetched();
 
         // Persist progress offset to DB after each batch
         await this.prisma.odooAccount.update({
@@ -488,8 +512,6 @@ export class OdooNonCommoditySyncService {
       });
 
       throw err;
-    } finally {
-      this.activeSyncWarehouses.delete(warehouseId);
     }
   }
 
@@ -552,6 +574,30 @@ export class OdooNonCommoditySyncService {
       poFieldsToFetch,
       lineFieldsToFetch,
     };
+  }
+
+  /**
+   * Count purchase orders for progress reporting; null when Odoo cannot provide it.
+   */
+  private async countPurchaseOrders(
+    accountId: number,
+    domain: any[],
+  ): Promise<number | null> {
+    try {
+      const count = await this.safeOdooCall(
+        accountId,
+        'purchase.order',
+        'search_count',
+        [],
+        { domain },
+      );
+      return Number(count) || null;
+    } catch (err: any) {
+      this.logger.warn(
+        `[NON-COMMODITY-SYNC-JOB] Failed to count purchase orders: ${err.message}`,
+      );
+      return null;
+    }
   }
 
   /**
@@ -645,6 +691,13 @@ export class OdooNonCommoditySyncService {
     const chunkSize = 80;
     let syncedCount = 0;
     for (let i = 0; i < openIds.length; i += chunkSize) {
+      this.syncProgress.update(
+        warehouseId,
+        'NON_COMMODITY',
+        'REFRESHING_DOCUMENTS',
+        i,
+        openIds.length,
+      );
       const chunk = openIds.slice(i, i + chunkSize);
       const poRecords = await this.fetchPurchaseOrders(
         accountId,

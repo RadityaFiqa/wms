@@ -17,6 +17,15 @@ export class WarehouseContextService {
     return WarehouseContextService.asyncLocalStorage.run(context, callback);
   }
 
+  /** Run a callback without the active warehouse, so queries are not auto-scoped to it */
+  runUnscoped<T>(callback: () => Promise<T>): Promise<T> {
+    return WarehouseContextService.asyncLocalStorage.run(
+      { ...this.getStore(), warehouseId: undefined, warehouseUuid: undefined },
+      // Await inside the context: Prisma queries only start once awaited
+      async () => await callback(),
+    );
+  }
+
   getStore(): WarehouseContext | undefined {
     return WarehouseContextService.asyncLocalStorage.getStore();
   }

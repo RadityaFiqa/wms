@@ -10,6 +10,7 @@ import {
   UseInterceptors,
   Req,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { OdooRepository } from './odoo.repository';
 import { OdooAuthService } from './odoo-auth.service';
@@ -32,6 +33,7 @@ import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe';
 import { encrypt } from '../../core/utils/encryption.util';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
 
+import { OdooSyncProgressService } from './odoo-sync-progress.service';
 import { OdooSyncService } from './odoo-sync.service';
 import { OdooNonCommoditySyncService } from './odoo-non-commodity-sync.service';
 
@@ -46,6 +48,7 @@ export class OdooController {
     private readonly warehouseContext: WarehouseContextService,
     private readonly odooSyncService: OdooSyncService,
     private readonly nonCommoditySyncService: OdooNonCommoditySyncService,
+    private readonly syncProgress: OdooSyncProgressService,
   ) {}
 
   @Post()
@@ -54,7 +57,9 @@ export class OdooController {
   async create(
     @Body(new ZodValidationPipe(CreateOdooAccountSchema))
     body: CreateOdooAccountInput,
+    @Req() req: any,
   ) {
+    this.assertWarehouseAccess(req, body.warehouseId);
     const isNonCommodity = Boolean(body.isNonCommodity);
     // Check if configuration of this type already exists for this warehouse
     const existing = await this.repository.findByWarehouseId(
@@ -95,8 +100,8 @@ export class OdooController {
     const nonCommodity = accounts.find((a) => a.isNonCommodity) || null;
 
     return {
-      commodity: this.sanitize(commodity),
-      nonCommodity: this.sanitize(nonCommodity),
+      commodity: await this.withSyncProgress(commodity),
+      nonCommodity: await this.withSyncProgress(nonCommodity),
       accounts: accounts.map((a) => this.sanitize(a)),
       ...(commodity ? this.sanitize(commodity) : {}),
     };
@@ -104,11 +109,8 @@ export class OdooController {
 
   @Get(':uuid')
   @CheckPolicies((ability) => ability.can('read', 'OdooAccount'))
-  async findOne(@Param('uuid') uuid: string) {
-    const account = await this.repository.findByUuid(uuid);
-    if (!account) {
-      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
-    }
+  async findOne(@Param('uuid') uuid: string, @Req() req: any) {
+    const account = await this.findAccessibleAccount(uuid, req);
     return this.sanitize(account);
   }
 
@@ -119,11 +121,10 @@ export class OdooController {
     @Param('uuid') uuid: string,
     @Body(new ZodValidationPipe(UpdateOdooAccountSchema))
     body: UpdateOdooAccountInput,
+    @Req() req: any,
   ) {
-    const existing = await this.repository.findByUuid(uuid);
-    if (!existing) {
-      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
-    }
+    this.assertWarehouseAccess(req, body.warehouseId);
+    const existing = await this.findAccessibleAccount(uuid, req);
 
     const isNonCommodity =
       body.isNonCommodity !== undefined
@@ -169,11 +170,8 @@ export class OdooController {
   @Delete(':uuid')
   @CheckPolicies((ability) => ability.can('delete', 'OdooAccount'))
   @AuditLogAction('ODOO_CONFIG_DELETE')
-  async remove(@Param('uuid') uuid: string) {
-    const existing = await this.repository.findByUuid(uuid);
-    if (!existing) {
-      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
-    }
+  async remove(@Param('uuid') uuid: string, @Req() req: any) {
+    const existing = await this.findAccessibleAccount(uuid, req);
     await this.repository.delete(uuid);
     return { message: 'Konfigurasi Odoo berhasil dihapus.' };
   }
@@ -194,6 +192,7 @@ export class OdooController {
   @CheckPolicies((ability) => ability.can('update', 'OdooAccount'))
   @AuditLogAction('ODOO_CONNECTION_TEST')
   async testConnection(@Param('uuid') uuid: string, @Req() req: any) {
+    await this.findAccessibleAccount(uuid, req);
     const ipAddress =
       req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     const userAgent = req.headers['user-agent'];
@@ -212,11 +211,8 @@ export class OdooController {
   @Post(':uuid/deactivate')
   @CheckPolicies((ability) => ability.can('update', 'OdooAccount'))
   @AuditLogAction('ODOO_CONFIG_DEACTIVATE')
-  async deactivate(@Param('uuid') uuid: string) {
-    const existing = await this.repository.findByUuid(uuid);
-    if (!existing) {
-      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
-    }
+  async deactivate(@Param('uuid') uuid: string, @Req() req: any) {
+    const existing = await this.findAccessibleAccount(uuid, req);
     // Invalidate session on deactivation
     const updated = await this.repository.update(uuid, {
       isActive: false,
@@ -230,11 +226,8 @@ export class OdooController {
   @Post(':uuid/activate')
   @CheckPolicies((ability) => ability.can('update', 'OdooAccount'))
   @AuditLogAction('ODOO_CONFIG_ACTIVATE')
-  async activate(@Param('uuid') uuid: string) {
-    const existing = await this.repository.findByUuid(uuid);
-    if (!existing) {
-      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
-    }
+  async activate(@Param('uuid') uuid: string, @Req() req: any) {
+    const existing = await this.findAccessibleAccount(uuid, req);
     const updated = await this.repository.update(uuid, { isActive: true });
     return this.sanitize(updated);
   }
@@ -242,11 +235,8 @@ export class OdooController {
   @Post(':uuid/refresh')
   @CheckPolicies((ability) => ability.can('update', 'OdooAccount'))
   @AuditLogAction('ODOO_SESSION_MANUAL_REFRESH')
-  async refreshSession(@Param('uuid') uuid: string) {
-    const existing = await this.repository.findByUuid(uuid);
-    if (!existing) {
-      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
-    }
+  async refreshSession(@Param('uuid') uuid: string, @Req() req: any) {
+    const existing = await this.findAccessibleAccount(uuid, req);
     if (!existing.isActive) {
       throw new BadRequestException(
         'Akun Odoo tidak aktif. Aktifkan akun terlebih dahulu.',
@@ -320,6 +310,54 @@ export class OdooController {
       uuid,
       triggeredBy,
     );
+  }
+
+  /** Only a super admin may manage Odoo accounts outside the active warehouse */
+  private assertWarehouseAccess(req: any, warehouseId: number) {
+    if (
+      req.user?.role?.name !== 'SUPER_ADMIN' &&
+      this.warehouseContext.getWarehouseId() !== warehouseId
+    ) {
+      throw new ForbiddenException(
+        'Anda hanya dapat mengelola akun Odoo untuk gudang aktif Anda.',
+      );
+    }
+  }
+
+  private async findAccessibleAccount(uuid: string, req: any) {
+    const account = await this.repository.findByUuid(uuid);
+    if (!account) {
+      throw new BadRequestException('Konfigurasi Odoo tidak ditemukan.');
+    }
+    this.assertWarehouseAccess(req, account.warehouseId);
+    return account;
+  }
+
+  private async withSyncProgress(account: any) {
+    if (!account) return null;
+    const { warehouseId, isNonCommodity } = account;
+    let syncProgress = this.syncProgress.get(
+      warehouseId,
+      isNonCommodity ? 'NON_COMMODITY' : 'COMMODITY',
+    );
+
+    // Not running in this process: fall back to the persisted status, ignoring stuck syncs
+    if (!syncProgress) {
+      const isRunning = isNonCommodity
+        ? ['SYNCING', 'RUNNING'].includes(account.lastSyncDocumentsStatus) &&
+          account.lastSyncDocumentsAt > new Date(Date.now() - 15 * 60 * 1000)
+        : await this.repository.hasRecentRunningSync(warehouseId);
+      if (isRunning) {
+        syncProgress = {
+          phase: 'CONNECTING',
+          processed: 0,
+          total: null,
+          startedAt: account.lastSyncDocumentsAt,
+        };
+      }
+    }
+
+    return { ...this.sanitize(account), syncProgress };
   }
 
   private sanitize(account: any) {

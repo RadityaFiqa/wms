@@ -20,10 +20,11 @@ import { AuditLogAction } from '../audit-log/audit-log.decorator';
 import { CreateUserSchema, UpdateUserSchema } from '@bulog-wms/schema';
 import type { CreateUserInput, UpdateUserInput } from '@bulog-wms/schema';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe';
+import { SuperAdminScopeInterceptor } from '@/core/warehouse-context/super-admin-scope.interceptor';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard, WarehouseGuard, PoliciesGuard)
-@UseInterceptors(AuditLogInterceptor)
+@UseInterceptors(AuditLogInterceptor, SuperAdminScopeInterceptor)
 export class UserController {
   constructor(private readonly userService: UserService) {}
 

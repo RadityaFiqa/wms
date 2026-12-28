@@ -7,6 +7,7 @@ import { OdooAuthService } from './odoo-auth.service';
 import { OdooSessionManager } from './odoo-session.manager';
 import { OdooQueueProcessor } from './odoo-queue.processor';
 import { OdooCronService } from './odoo-cron.service';
+import { OdooSyncProgressService } from './odoo-sync-progress.service';
 import { OdooSyncService } from './odoo-sync.service';
 import { OdooNonCommoditySyncService } from './odoo-non-commodity-sync.service';
 import { ErpDocumentReferenceModule } from '../erp-document-reference/erp-document-reference.module';
@@ -28,6 +29,7 @@ import { InventoryModule } from '../inventory/inventory.module';
     OdooSessionManager,
     OdooQueueProcessor,
     OdooCronService,
+    OdooSyncProgressService,
     OdooSyncService,
     OdooNonCommoditySyncService,
   ],

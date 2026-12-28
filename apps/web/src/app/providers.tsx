@@ -23,7 +23,7 @@ function isTokenExpired(token: string | null): boolean {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setInitialized = useAuthStore((state) => state.setInitialized);
-  const { refresh, logout } = useAuth();
+  const { refresh, refreshProfile, logout } = useAuth();
 
   useEffect(() => {
     async function initAuth() {
@@ -31,6 +31,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const token = useAuthStore.getState().token;
         if (isTokenExpired(token)) {
           await refresh();
+        } else {
+          // The stored profile may be stale (e.g. new warehouses); update it without blocking
+          refreshProfile().catch(() => undefined);
         }
       } catch (err) {
         logout();
@@ -39,7 +42,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
     initAuth();
-  }, [refresh, setInitialized, logout]);
+  }, [refresh, refreshProfile, setInitialized, logout]);
 
   return <>{children}</>;
 }

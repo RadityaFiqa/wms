@@ -34,6 +34,13 @@ export function useAuth() {
     return res.data;
   }, [setAuth]);
 
+  // Reload the profile so accessible warehouses reflect the latest warehouse changes
+  const refreshProfile = useCallback(async () => {
+    const res = await api.post(API_ROUTES.auth.me);
+    const currentToken = useAuthStore.getState().token;
+    if (currentToken) setAuth(res.data, currentToken);
+  }, [setAuth]);
+
   const changePassword = useCallback(async (data: any) => {
     const res = await api.post(API_ROUTES.auth.changePassword, data);
     return res.data;
@@ -57,6 +64,7 @@ export function useAuth() {
     login: handleLogin,
     logout: handleLogout,
     refresh: handleRefresh,
+    refreshProfile,
     changePassword,
     forgotPassword,
     resetPassword,
