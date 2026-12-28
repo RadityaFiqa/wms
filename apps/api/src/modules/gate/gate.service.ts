@@ -4,6 +4,7 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { buildFrontendUrl } from '@/core/utils/frontend-url.util';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { WarehouseContextService } from '../../core/warehouse-context/warehouse-context.service';
 import { StorageService } from '../storage/storage.service';
@@ -2066,7 +2067,10 @@ export class GateService {
     }
 
     const appDomain = this.configService.get<string>('FRONTEND_URL');
-    const verificationUrl = `${appDomain}/gate-operations/${gateOperation.uuid}`;
+    const verificationUrl = buildFrontendUrl(
+      appDomain,
+      `/gate-operations/${gateOperation.uuid}`,
+    );
 
     const qrCodeBuffer = await QRCode.toBuffer(verificationUrl, {
       type: 'png',

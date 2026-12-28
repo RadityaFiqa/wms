@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
+import { buildFrontendUrl } from '@/core/utils/frontend-url.util';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { ConfigService } from '@nestjs/config';
@@ -561,7 +562,10 @@ export class SignedDocumentService {
     // 5. Generate verification token and URLs
     const verificationToken = crypto.randomUUID();
     const appDomain = this.configService.get<string>('FRONTEND_URL');
-    const verificationUrl = `${appDomain}/document-verification/${verificationToken}`;
+    const verificationUrl = buildFrontendUrl(
+      appDomain,
+      `/document-verification/${verificationToken}`,
+    );
 
     // 6. Generate QR code buffer and upload standalone image
     const qrBuffer = await QRCode.toBuffer(verificationUrl, {

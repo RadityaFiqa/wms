@@ -2,8 +2,8 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  InternalServerErrorException,
 } from '@nestjs/common';
+import { buildFrontendUrl } from '@/core/utils/frontend-url.util';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@/core/prisma/prisma.service';
 import {
@@ -876,12 +876,6 @@ export class StackCardService {
     locationUuids: string[],
   ): Promise<StackCardQrCode[]> {
     const appDomain = this.configService.get<string>('FRONTEND_URL');
-    if (!appDomain) {
-      // A printed label with a broken link cannot be fixed afterwards
-      throw new InternalServerErrorException(
-        'FRONTEND_URL belum dikonfigurasi.',
-      );
-    }
 
     const uuids = Array.from(new Set(locationUuids));
     const found = await this.prisma.location.count({
@@ -895,7 +889,10 @@ export class StackCardService {
 
     return Promise.all(
       uuids.map(async (locationUuid) => {
-        const url = `${appDomain.replace(/\/+$/, '')}/kartu-tumpukan?id=${locationUuid}`;
+        const url = buildFrontendUrl(
+          appDomain,
+          `/kartu-tumpukan?id=${locationUuid}`,
+        );
         // SVG prints sharp and is ~30x faster than PNG when generating hundreds
         const svg = await QRCode.toString(url, {
           type: 'svg',
